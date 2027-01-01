@@ -109,6 +109,9 @@ jobpilot:
     stagnation:
       enabled: true
       max-repeats: 2
+    # P1 工具结果边界：单条工具结果进入模型历史前最多保留的 Unicode 码点数
+    tool-result:
+      max-model-chars: 4000
     # I-6 P0-d 输入/输出护栏
     guard:
       max-message-chars: 8000

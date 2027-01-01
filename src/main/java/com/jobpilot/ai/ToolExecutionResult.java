@@ -29,6 +29,11 @@ public record ToolExecutionResult(
         citations = citations == null ? List.of() : List.copyOf(citations);
     }
 
+    /** 仅失败结果且错误码归为可重试时为 true（提示模型，不自动重试） */
+    public boolean retryable() {
+        return status == ToolResultStatus.FAILED && ToolErrorCode.isRetryable(errorCode);
+    }
+
     public static ToolExecutionResult success(String callId, String name, String modelText, Object data) {
         return new ToolExecutionResult(callId, name, ToolResultStatus.SUCCESS, modelText, data, List.of(), null);
     }

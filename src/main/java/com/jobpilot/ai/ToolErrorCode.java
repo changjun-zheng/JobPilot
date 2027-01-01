@@ -30,6 +30,21 @@ public final class ToolErrorCode {
      */
     public static final String NOT_FOUND = "NOT_FOUND";
 
+    /**
+     * 失败归因是否值得重试（纯分类，不触发自动重试）。
+     * <p>瞬时性故障（超时 / 依赖不可用 / 未归类执行异常）归为可重试；
+     * 参数非法、未知工具、目标不存在与未知错误码归为不可重试——重试同样不会成功。</p>
+     */
+    public static boolean isRetryable(String errorCode) {
+        if (errorCode == null) {
+            return false;
+        }
+        return switch (errorCode) {
+            case TIMEOUT, UPSTREAM_UNAVAILABLE, TOOL_FAILED -> true;
+            default -> false;
+        };
+    }
+
     private ToolErrorCode() {
     }
 }

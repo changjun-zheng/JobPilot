@@ -2,6 +2,7 @@ package com.jobpilot.agent;
 
 import com.jobpilot.agent.definition.AgentRegistry;
 import com.jobpilot.agent.stream.AgentRunSink;
+import com.jobpilot.agent.tool.ToolResultLimitProperties;
 import com.jobpilot.agent.tool.ToolSelectionProperties;
 import com.jobpilot.agent.tool.ToolSelector;
 import com.jobpilot.agent.context.ContextAssembler;
@@ -17,6 +18,7 @@ import com.jobpilot.ai.Citation;
 import com.jobpilot.ai.FinishReason;
 import com.jobpilot.ai.ToolCall;
 import com.jobpilot.ai.ToolDefinition;
+import com.jobpilot.ai.ToolErrorCode;
 import com.jobpilot.ai.ToolExecutionContext;
 import com.jobpilot.ai.ToolExecutionResult;
 import com.jobpilot.common.UnauthorizedException;
@@ -850,6 +852,193 @@ class AgentRunnerTest {
         assertThat(stepNames()).doesNotContain("stagnation");
     }
 
+    // ── P1 11.2b 工具结果边界与重试分类 ─────────────────────────
+
+    @Test
+    void oversizedToolResultIsTruncatedBeforeHistoryAndTraceRecordsCounts() {
+        RecordingTool tool = new RecordingTool("big", "x".repeat(5000));
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(tool));
+        ToolResultLimitProperties limitProperties = new ToolResultLimitProperties();
+        limitProperties.setMaxModelChars(100);
+        runner = newSelectionRunner(toolRegistry, new ToolSelectionProperties(),
+                new StagnationProperties(), limitProperties, "big");
+        when(chatPort.chat(any()))
+                .thenReturn(toolCallCompletion("c1", "big", "{}"))
+                .thenReturn(completion("完成", List.of()));
+
+        AgentRunner.RunResult result = runner.run(new AgentRunner.RunRequest("conv-1", "查大结果"));
+
+        assertThat(result.finishReason()).isEqualTo(FinishReason.STOP);
+        ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(chatPort, org.mockito.Mockito.times(2)).chat(captor.capture());
+        String toolText = captor.getAllValues().get(1).messages().stream()
+                .filter(m -> m instanceof AgentMessage.ToolResult)
+                .map(m -> ((AgentMessage.ToolResult) m).text())
+                .findFirst().orElseThrow();
+        assertThat(toolText).startsWith("<untrusted_content tool=\"big\">" + "x".repeat(100));
+        assertThat(toolText).contains("工具结果已截断：原长 5000 字符，仅保留前 100 字符");
+        assertThat(toolText).endsWith("</untrusted_content>");
+        assertThat(toolText).doesNotContain("x".repeat(101));
+
+        List<String> summaries = org.mockito.Mockito.mockingDetails(traceRecorder).getInvocations().stream()
+                .filter(inv -> inv.getMethod().getName().equals("step"))
+                .filter(inv -> "tool-result-limit".equals(inv.getArgument(4)))
+                .map(inv -> java.util.Objects.toString(inv.getArgument(7), ""))
+                .toList();
+        assertThat(summaries).containsExactly("tool=big;originalChars=5000;keptChars=100");
+    }
+
+    @Test
+    void failedToolResultsCarryRetryClassificationForModel() {
+        AgentTool boom = new AgentTool() {
+            @Override
+            public String name() {
+                return "boom";
+            }
+
+            @Override
+            public String description() {
+                return "抛异常";
+            }
+
+            @Override
+            public String inputSchema() {
+                return "{}";
+            }
+
+            @Override
+            public com.jobpilot.ai.ApprovalMode approvalMode() {
+                return com.jobpilot.ai.ApprovalMode.AUTO;
+            }
+
+            @Override
+            public ToolExecutionResult execute(ToolExecutionContext context, String argumentsJson) {
+                throw new IllegalStateException("数据库炸了");
+            }
+        };
+        AgentTool invalid = new AgentTool() {
+            @Override
+            public String name() {
+                return "invalid";
+            }
+
+            @Override
+            public String description() {
+                return "参数校验失败";
+            }
+
+            @Override
+            public String inputSchema() {
+                return "{}";
+            }
+
+            @Override
+            public com.jobpilot.ai.ApprovalMode approvalMode() {
+                return com.jobpilot.ai.ApprovalMode.AUTO;
+            }
+
+            @Override
+            public ToolExecutionResult execute(ToolExecutionContext context, String argumentsJson) {
+                return ToolExecutionResult.failed(context.callId(), "invalid",
+                        "缺少必填参数", ToolErrorCode.INVALID_ARGUMENTS);
+            }
+        };
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(boom, invalid));
+        runner = newSelectionRunner(toolRegistry, new ToolSelectionProperties(),
+                new StagnationProperties(), new ToolResultLimitProperties(), "boom", "invalid");
+        when(chatPort.chat(any()))
+                .thenReturn(toolCallCompletion("c1", "boom", "{\"q\":1}"))
+                .thenReturn(toolCallCompletion("c2", "invalid", "{\"q\":2}"))
+                .thenReturn(completion("我来说明失败原因", List.of()));
+
+        AgentRunner.RunResult result = runner.run(new AgentRunner.RunRequest("conv-1", "触发两种失败"));
+
+        assertThat(result.finishReason()).isEqualTo(FinishReason.STOP);
+        ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(chatPort, org.mockito.Mockito.times(3)).chat(captor.capture());
+        List<String> toolTexts = captor.getAllValues().get(2).messages().stream()
+                .filter(m -> m instanceof AgentMessage.ToolResult)
+                .map(m -> ((AgentMessage.ToolResult) m).text())
+                .toList();
+        assertThat(toolTexts).hasSize(2);
+        assertThat(toolTexts.get(0)).contains("[错误分类：可重试（RETRYABLE）]")
+                .endsWith("[错误分类：可重试（RETRYABLE）]</untrusted_content>");
+        assertThat(toolTexts.get(1)).contains("[错误分类：不可重试（NON_RETRYABLE）]")
+                .endsWith("[错误分类：不可重试（NON_RETRYABLE）]</untrusted_content>");
+    }
+
+    @Test
+    void oversizedFailedResultIsTruncatedAndStillCarriesClassification() {
+        AgentTool invalid = new AgentTool() {
+            @Override
+            public String name() {
+                return "invalid";
+            }
+
+            @Override
+            public String description() {
+                return "返回超长失败信息";
+            }
+
+            @Override
+            public String inputSchema() {
+                return "{}";
+            }
+
+            @Override
+            public com.jobpilot.ai.ApprovalMode approvalMode() {
+                return com.jobpilot.ai.ApprovalMode.AUTO;
+            }
+
+            @Override
+            public ToolExecutionResult execute(ToolExecutionContext context, String argumentsJson) {
+                return ToolExecutionResult.failed(context.callId(), "invalid",
+                        "e".repeat(500), ToolErrorCode.INVALID_ARGUMENTS);
+            }
+        };
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(invalid));
+        ToolResultLimitProperties limitProperties = new ToolResultLimitProperties();
+        limitProperties.setMaxModelChars(50);
+        runner = newSelectionRunner(toolRegistry, new ToolSelectionProperties(),
+                new StagnationProperties(), limitProperties, "invalid");
+        when(chatPort.chat(any()))
+                .thenReturn(toolCallCompletion("c1", "invalid", "{}"))
+                .thenReturn(completion("完成", List.of()));
+
+        runner.run(new AgentRunner.RunRequest("conv-1", "超长失败"));
+
+        ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(chatPort, org.mockito.Mockito.times(2)).chat(captor.capture());
+        String toolText = captor.getAllValues().get(1).messages().stream()
+                .filter(m -> m instanceof AgentMessage.ToolResult)
+                .map(m -> ((AgentMessage.ToolResult) m).text())
+                .findFirst().orElseThrow();
+        assertThat(toolText).contains("工具结果已截断：原长 500 字符，仅保留前 50 字符");
+        assertThat(toolText).endsWith("\n[错误分类：不可重试（NON_RETRYABLE）]</untrusted_content>");
+        assertThat(toolText).doesNotContain("e".repeat(51));
+    }
+
+    @Test
+    void successfulToolResultHasNoRetryClassification() {
+        RecordingTool tool = new RecordingTool("oktool", "ok");
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(tool));
+        runner = newSelectionRunner(toolRegistry, new ToolSelectionProperties(), "oktool");
+        when(chatPort.chat(any()))
+                .thenReturn(toolCallCompletion("c1", "oktool", "{}"))
+                .thenReturn(completion("完成", List.of()));
+
+        runner.run(new AgentRunner.RunRequest("conv-1", "成功调用"));
+
+        ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(chatPort, org.mockito.Mockito.times(2)).chat(captor.capture());
+        String toolText = captor.getAllValues().get(1).messages().stream()
+                .filter(m -> m instanceof AgentMessage.ToolResult)
+                .map(m -> ((AgentMessage.ToolResult) m).text())
+                .findFirst().orElseThrow();
+        assertThat(toolText).isEqualTo("<untrusted_content tool=\"oktool\">ok</untrusted_content>");
+        assertThat(toolText).doesNotContain("错误分类");
+    }
+
     private AgentRunner newSelectionRunner(AgentToolRegistry toolRegistry,
                                             ToolSelectionProperties selectionProperties,
                                             String... allowedTools) {
@@ -860,6 +1049,15 @@ class AgentRunnerTest {
                                             ToolSelectionProperties selectionProperties,
                                             StagnationProperties stagnationProperties,
                                             String... allowedTools) {
+        return newSelectionRunner(toolRegistry, selectionProperties, stagnationProperties,
+                new ToolResultLimitProperties(), allowedTools);
+    }
+
+    private AgentRunner newSelectionRunner(AgentToolRegistry toolRegistry,
+                                            ToolSelectionProperties selectionProperties,
+                                            StagnationProperties stagnationProperties,
+                                            ToolResultLimitProperties toolResultLimitProperties,
+                                            String... allowedTools) {
         AgentProperties props = new AgentProperties(5, 8, Duration.ofSeconds(2), 1,
                 null, 0.2, 1024, "local");
         var definition = new com.jobpilot.agent.definition.AgentDefinition(
@@ -869,7 +1067,7 @@ class AgentRunnerTest {
         return new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder, props, agentRegistry,
                 new ContextAssembler(), new ContextProperties(6000, 24, true, 16, 8, 6, 5),
                 new OutputGuardrail(new GuardrailProperties(8000, 20, true, true, true)),
-                selectionProperties, stagnationProperties);
+                selectionProperties, stagnationProperties, toolResultLimitProperties);
     }
 
     private static final class SelectableTool implements AgentTool {

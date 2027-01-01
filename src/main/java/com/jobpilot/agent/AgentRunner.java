@@ -17,6 +17,8 @@ import com.jobpilot.agent.guard.GuardrailProperties;
 import com.jobpilot.agent.guard.OutputGuardrail;
 import com.jobpilot.agent.guard.UntrustedContent;
 import com.jobpilot.agent.stream.AgentRunSink;
+import com.jobpilot.agent.tool.ToolResultLimitProperties;
+import com.jobpilot.agent.tool.ToolResultLimiter;
 import com.jobpilot.agent.tool.ToolSelectionProperties;
 import com.jobpilot.agent.tool.ToolSelector;
 import com.jobpilot.common.RequestId;
@@ -91,6 +93,7 @@ public class AgentRunner {
     private final OutputGuardrail outputGuardrail;
     private final ToolSelector toolSelector;
     private final StagnationProperties stagnationProperties;
+    private final ToolResultLimitProperties toolResultLimitProperties;
     private final ExecutorService llmExecutor;
 
     @Autowired
@@ -104,7 +107,8 @@ public class AgentRunner {
                        ContextProperties contextProperties,
                        OutputGuardrail outputGuardrail,
                        ToolSelector toolSelector,
-                       StagnationProperties stagnationProperties) {
+                       StagnationProperties stagnationProperties,
+                       ToolResultLimitProperties toolResultLimitProperties) {
         this.chatPort = chatPort;
         this.toolRegistry = toolRegistry;
         this.traceRecorder = traceRecorder;
@@ -116,11 +120,12 @@ public class AgentRunner {
         this.outputGuardrail = outputGuardrail;
         this.toolSelector = toolSelector;
         this.stagnationProperties = stagnationProperties;
+        this.toolResultLimitProperties = toolResultLimitProperties;
         this.llmExecutor = Executors.newCachedThreadPool(
                 new CustomizableThreadFactory("agent-llm-"));
     }
 
-    /** 兼容构造器：使用默认护栏与动态工具裁剪配置 */
+    /** 兼容构造器：使用默认护栏、动态工具裁剪、停滞检测与结果边界配置 */
     public AgentRunner(ChatPort chatPort,
                        AgentToolRegistry toolRegistry,
                        AgentTraceRecorder traceRecorder,
@@ -133,7 +138,7 @@ public class AgentRunner {
         this(chatPort, toolRegistry, traceRecorder, usageRecorder, props, agentRegistry,
                 contextAssembler, contextProperties, outputGuardrail,
                 new ToolSelector(toolRegistry, new ToolSelectionProperties()),
-                new StagnationProperties());
+                new StagnationProperties(), new ToolResultLimitProperties());
     }
 
     /** 测试/定制装配入口：直接指定动态工具裁剪配置。 */
@@ -152,7 +157,7 @@ public class AgentRunner {
                 new StagnationProperties());
     }
 
-    /** 测试/定制装配入口：同时指定工具裁剪与停滞检测配置。 */
+    /** 测试/定制装配入口：直接指定工具裁剪与停滞检测配置。 */
     AgentRunner(ChatPort chatPort,
                 AgentToolRegistry toolRegistry,
                 AgentTraceRecorder traceRecorder,
@@ -165,8 +170,27 @@ public class AgentRunner {
                 ToolSelectionProperties selectionProperties,
                 StagnationProperties stagnationProperties) {
         this(chatPort, toolRegistry, traceRecorder, usageRecorder, props, agentRegistry,
+                contextAssembler, contextProperties, outputGuardrail, selectionProperties,
+                stagnationProperties, new ToolResultLimitProperties());
+    }
+
+    /** 测试/定制装配入口：同时指定工具裁剪、停滞检测与工具结果边界配置。 */
+    AgentRunner(ChatPort chatPort,
+                AgentToolRegistry toolRegistry,
+                AgentTraceRecorder traceRecorder,
+                UsageRecorder usageRecorder,
+                AgentProperties props,
+                AgentRegistry agentRegistry,
+                ContextAssembler contextAssembler,
+                ContextProperties contextProperties,
+                OutputGuardrail outputGuardrail,
+                ToolSelectionProperties selectionProperties,
+                StagnationProperties stagnationProperties,
+                ToolResultLimitProperties toolResultLimitProperties) {
+        this(chatPort, toolRegistry, traceRecorder, usageRecorder, props, agentRegistry,
                 contextAssembler, contextProperties, outputGuardrail,
-                new ToolSelector(toolRegistry, selectionProperties), stagnationProperties);
+                new ToolSelector(toolRegistry, selectionProperties), stagnationProperties,
+                toolResultLimitProperties);
     }
 
     /** 兼容构造器：使用默保护栏配置 */
@@ -436,9 +460,21 @@ public class AgentRunner {
                         summarize(result.modelText()), call.arguments(), result.errorCode());
                 events.onStep(toolStep);
 
-                // 先登记引用并重排行首编号，再包裹为不可信外部内容，最后进入模型历史
+                // 先登记引用并重排行首编号，再按长度边界截断，最后包裹为不可信外部内容进入模型历史
                 String toolText = citationRegistry.attach(result);
-                String wrapped = UntrustedContent.wrap(call.name(), toolText);
+                ToolResultLimiter.Limited limited = ToolResultLimiter.limit(
+                        toolText, toolResultLimitProperties.getMaxModelChars());
+                if (limited.truncated()) {
+                    traceRecorder.step(traceId, userId, iterations, "system", "tool-result-limit",
+                            "truncated", 0, "tool=" + call.name() + ";originalChars="
+                                    + limited.originalChars() + ";keptChars=" + limited.keptChars(),
+                            null, null);
+                }
+                String modelText = limited.text();
+                if (result.status() == ToolResultStatus.FAILED) {
+                    modelText = appendRetryClassification(modelText, result.retryable());
+                }
+                String wrapped = UntrustedContent.wrap(call.name(), modelText);
                 history.add(new AgentMessage.ToolResult(
                         call.id(), call.name(), result.status(), wrapped));
 
@@ -616,6 +652,17 @@ public class AgentRunner {
 
     private String extractDraftId(Object data) {
         return data instanceof java.util.Map<?, ?> map && map.get("draftId") instanceof String id ? id : null;
+    }
+
+    /** 失败结果的固定分类提示（放在截断之后，保证不会被截断吃掉） */
+    private String appendRetryClassification(String text, boolean retryable) {
+        String hint = retryable
+                ? "[错误分类：可重试（RETRYABLE）]"
+                : "[错误分类：不可重试（NON_RETRYABLE）]";
+        if (text == null || text.isEmpty()) {
+            return hint;
+        }
+        return text + "\n" + hint;
     }
 
     private String summarize(String text) {
