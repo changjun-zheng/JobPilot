@@ -2,6 +2,7 @@ package com.jobpilot.agent;
 
 import com.jobpilot.agent.context.ContextProperties;
 import com.jobpilot.agent.context.ConversationSummarizer;
+import com.jobpilot.agent.context.MemoryItem;
 import com.jobpilot.agent.definition.AgentDefinition;
 import com.jobpilot.agent.definition.AgentRegistry;
 import com.jobpilot.agent.definition.AgentRouter;
@@ -11,6 +12,7 @@ import com.jobpilot.common.ApiException;
 import com.jobpilot.conversation.ConversationService;
 import com.jobpilot.domain.ConversationEntity;
 import com.jobpilot.domain.ConversationMessageEntity;
+import com.jobpilot.memory.MemoryRecallService;
 import com.jobpilot.security.UserContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +45,7 @@ class AgentChatServiceTest {
     private AgentRunner agentRunner;
     private ConversationService conversationService;
     private ConversationSummarizer summarizer;
+    private MemoryRecallService memoryRecallService;
     private AgentChatService service;
     private final ContextProperties contextProperties =
             new ContextProperties(6000, 24, true, 16, 8, 6, 5);
@@ -55,12 +58,13 @@ class AgentChatServiceTest {
         agentRunner = mock(AgentRunner.class);
         conversationService = mock(ConversationService.class);
         summarizer = mock(ConversationSummarizer.class);
+        memoryRecallService = mock(MemoryRecallService.class);
         AgentRegistry registry = new AgentRegistry(List.of(
                 new AgentDefinition("job_copilot", "求职助手", "默认", "prompt", java.util.Set.of(), true, null, null),
                 new AgentDefinition("memory_curator", "记忆整理", "整理", "prompt", java.util.Set.of(), false, 3, 3)
         ), new AgentToolRegistry(List.of()));
         service = new AgentChatService(agentRunner, conversationService,
-                new AgentRouter(registry), contextProperties, summarizer);
+                new AgentRouter(registry), contextProperties, summarizer, memoryRecallService, registry);
         UserContext.set(TENANT);
     }
 
@@ -203,6 +207,43 @@ class AgentChatServiceTest {
         service.chat(null, "问题");
 
         verify(summarizer, never()).maybeSummarize(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void memoryRecallEnabledAgentCarriesProfileAndRelatedMemories() {
+        when(conversationService.create(TENANT, "找杭州后端实习", "job_copilot")).thenReturn(conversation(CONV));
+        when(conversationService.loadWindowAfter(eq(CONV), eq(0), anyInt())).thenReturn(List.of());
+        when(memoryRecallService.profile(5)).thenReturn(List.of(
+                new MemoryItem("JOB_PREFERENCE", "目标城市杭州", "用户确认")));
+        when(memoryRecallService.recall("找杭州后端实习", 6)).thenReturn(List.of(
+                new MemoryItem("EXPRESSION_ISSUE", "回答偏长", null)));
+        when(agentRunner.run(any())).thenReturn(result(FinishReason.STOP, "答"));
+
+        service.chat(null, "找杭州后端实习");
+
+        ArgumentCaptor<AgentRunner.RunRequest> captor = ArgumentCaptor.forClass(AgentRunner.RunRequest.class);
+        verify(agentRunner).run(captor.capture());
+        assertThat(captor.getValue().context().profileMemories())
+                .extracting(MemoryItem::content).containsExactly("目标城市杭州");
+        assertThat(captor.getValue().context().relatedMemories())
+                .extracting(MemoryItem::content).containsExactly("回答偏长");
+    }
+
+    @Test
+    void memoryRecallDisabledAgentNeverCallsRecallService() {
+        when(conversationService.create(TENANT, "整理记忆", "memory_curator"))
+                .thenReturn(conversation(CONV));
+        when(conversationService.loadWindowAfter(eq(CONV), eq(0), anyInt())).thenReturn(List.of());
+        when(agentRunner.run(any())).thenReturn(result(FinishReason.STOP, "已整理"));
+
+        service.chat(null, "memory_curator", "整理记忆");
+
+        verify(memoryRecallService, never()).profile(anyInt());
+        verify(memoryRecallService, never()).recall(anyString(), anyInt());
+        ArgumentCaptor<AgentRunner.RunRequest> captor = ArgumentCaptor.forClass(AgentRunner.RunRequest.class);
+        verify(agentRunner).run(captor.capture());
+        assertThat(captor.getValue().context().profileMemories()).isEmpty();
+        assertThat(captor.getValue().context().relatedMemories()).isEmpty();
     }
 
     // ── helpers ───────────────────────────────────────────────

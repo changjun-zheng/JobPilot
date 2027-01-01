@@ -7,9 +7,11 @@ import com.jobpilot.ai.FinishReason;
 import com.jobpilot.agent.context.ContextInputs;
 import com.jobpilot.agent.context.ContextProperties;
 import com.jobpilot.agent.context.ConversationSummarizer;
+import com.jobpilot.agent.definition.AgentDefinition;
 import com.jobpilot.agent.definition.AgentRegistry;
 import com.jobpilot.agent.definition.AgentRouter;
 import com.jobpilot.conversation.ConversationService;
+import com.jobpilot.memory.MemoryRecallService;
 import com.jobpilot.domain.ConversationEntity;
 import com.jobpilot.domain.ConversationMessageEntity;
 import com.jobpilot.domain.MessageRole;
@@ -62,18 +64,24 @@ public class AgentChatService {
     private final AgentRouter agentRouter;
     private final ContextProperties contextProperties;
     private final ConversationSummarizer conversationSummarizer;
+    private final MemoryRecallService memoryRecallService;
+    private final AgentRegistry agentRegistry;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public AgentChatService(AgentRunner agentRunner,
                             ConversationService conversationService,
                             AgentRouter agentRouter,
                             ContextProperties contextProperties,
-                            ConversationSummarizer conversationSummarizer) {
+                            ConversationSummarizer conversationSummarizer,
+                            MemoryRecallService memoryRecallService,
+                            AgentRegistry agentRegistry) {
         this.agentRunner = agentRunner;
         this.conversationService = conversationService;
         this.agentRouter = agentRouter;
         this.contextProperties = contextProperties;
         this.conversationSummarizer = conversationSummarizer;
+        this.memoryRecallService = memoryRecallService;
+        this.agentRegistry = agentRegistry;
     }
 
     /**
@@ -121,12 +129,19 @@ public class AgentChatService {
         // 先落用户消息（独立提交）再 run：run 内的工具/审批草稿都按这个 conversationId 挂载
         conversationService.appendUserMessage(userId, conversation.getId(), message);
 
+        AgentDefinition definition = agentRegistry.require(resolvedAgentId);
+        List<com.jobpilot.agent.context.MemoryItem> profileMemories = List.of();
+        List<com.jobpilot.agent.context.MemoryItem> relatedMemories = List.of();
+        if (definition.memoryRecall()) {
+            profileMemories = memoryRecallService.profile(contextProperties.maxProfileMemories());
+            relatedMemories = memoryRecallService.recall(message, contextProperties.maxRelatedMemories());
+        }
         ContextInputs contextInputs = new ContextInputs(
                 List.of(),
                 conversation.getSummary(),
                 prior,
-                List.of(),   // P0-c 接入长期画像召回
-                List.of()    // P0-c 接入查询相关记忆召回
+                profileMemories,
+                relatedMemories
         );
         AgentRunner.RunResult result = agentRunner.run(new AgentRunner.RunRequest(
                 resolvedAgentId, conversation.getId(), message, List.of(), contextInputs));

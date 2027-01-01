@@ -1,16 +1,21 @@
 package com.jobpilot.interview;
 
 import com.jobpilot.agent.ApprovalDraftService;
+import com.jobpilot.agent.context.MemoryItem;
+import com.jobpilot.ai.AgentMessage;
 import com.jobpilot.ai.ChatCompletion;
 import com.jobpilot.ai.ChatPort;
+import com.jobpilot.ai.ChatRequest;
 import com.jobpilot.ai.FinishReason;
 import com.jobpilot.ai.RetrievalQuery;
 import com.jobpilot.ai.RetrievalResult;
 import com.jobpilot.common.ApiException;
 import com.jobpilot.config.InterviewProperties;
 import com.jobpilot.domain.InterviewSessionEntity;
+import com.jobpilot.domain.MemoryType;
 import com.jobpilot.domain.PlatformCompanyEntity;
 import com.jobpilot.knowledge.KnowledgeRetrievalService;
+import com.jobpilot.memory.MemoryRecallService;
 import com.jobpilot.memory.MemoryService;
 import com.jobpilot.platform.PlatformCatalogService;
 import com.jobpilot.security.UserContext;
@@ -47,6 +52,7 @@ class InterviewServiceTest {
     private KnowledgeRetrievalService retrievalService;
     private MemoryService memoryService;
     private ApprovalDraftService draftService;
+    private MemoryRecallService memoryRecallService;
     private InterviewService service;
 
     private static final String TENANT = "tenant-a";
@@ -68,7 +74,9 @@ class InterviewServiceTest {
         retrievalService = mock(KnowledgeRetrievalService.class);
         memoryService = mock(MemoryService.class);
         draftService = mock(ApprovalDraftService.class);
-        service = new InterviewService(store, PROPS, catalogService, chatPort, retrievalService, memoryService, draftService);
+        memoryRecallService = mock(MemoryRecallService.class);
+        service = new InterviewService(store, PROPS, catalogService, chatPort, retrievalService, memoryService,
+                draftService, memoryRecallService);
         UserContext.set(TENANT);
         when(retrievalService.search(any(), any())).thenReturn(RetrievalResult.vector(List.of()));
     }
@@ -225,6 +233,23 @@ class InterviewServiceTest {
         assertThat(result.status()).isEqualTo("REPORT_PENDING");
 
         verify(store).complete(any(), anyString(), eq("draft-1"), eq(InterviewStatus.REPORT_PENDING));
+    }
+
+    @Test
+    void interviewerSystemIncludesRecalledInterviewWeaknesses() {
+        when(store.require(SESSION)).thenReturn(session(1, 1, "IN_PROGRESS"));
+        when(store.messages(SESSION)).thenReturn(List.of());
+        when(chatPort.chat(any())).thenReturn(completion("下一题"));
+        when(memoryRecallService.recallByType(anyString(), eq(MemoryType.INTERVIEW_WEAKNESS), eq(5)))
+                .thenReturn(List.of(new MemoryItem("INTERVIEW_WEAKNESS", "并发基础薄弱", "多线程回答不完整")));
+
+        service.answer(SESSION, "答");
+
+        verify(memoryRecallService).recallByType("字节跳动 后端", MemoryType.INTERVIEW_WEAKNESS, 5);
+        ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(chatPort).chat(captor.capture());
+        String system = ((AgentMessage.System) captor.getValue().messages().get(0)).text();
+        assertThat(system).contains("并发基础薄弱").contains("多线程回答不完整");
     }
 
     // ── helpers ───────────────────────────────────────────────
