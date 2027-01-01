@@ -230,6 +230,45 @@ export interface ApprovalResult {
   writtenMemoryIds: string[]
 }
 
+export interface ApprovalSummary {
+  draftId: string
+  toolName: string
+  status: string
+  resultRef: string | null
+  createdAt: string | null
+}
+
+export interface ApprovalCandidate {
+  candidateId: string
+  type: string
+  content: string
+  confidence: number | null
+  note: string | null
+}
+
+export interface ApprovalDetail {
+  draftId: string
+  toolName: string
+  status: string
+  resultRef: string | null
+  writtenMemoryIds: string[]
+  candidates: ApprovalCandidate[]
+}
+
+/** 当前租户最近的审批草稿列表（审批中心） */
+export function listApprovals(limit = 50): Promise<ApprovalSummary[]> {
+  return request<ApprovalSummary[]>({ url: '/agent/approvals', method: 'get', params: { limit } })
+}
+
+export function getApproval(draftId: string): Promise<ApprovalDetail> {
+  return request<ApprovalDetail>({ url: `/agent/approvals/${draftId}`, method: 'get' })
+}
+
+/** 拒绝草稿：只改状态，不产生任何副作用 */
+export function rejectDraft(draftId: string): Promise<ApprovalDetail> {
+  return request<ApprovalDetail>({ url: `/agent/approvals/${draftId}/reject`, method: 'post' })
+}
+
 /**
  * 审批草稿并执行副作用。
  * 批量草稿（如记忆候选）可带 selectedCandidateIds 做**部分审批**；不传即整批通过。

@@ -230,8 +230,16 @@ async function send() {
             :closable="false"
             show-icon
             :title="`已生成 ${item.draftIds.length} 个待审批草稿`"
-            description="副作用尚未执行，请前往审批中心确认。（审批中心页面待建）"
-          />
+          >
+            <template #default>
+              <div class="draft-hint">
+                <span>副作用尚未执行，审批通过后才会写入。</span>
+                <el-button link type="primary" @click="$router.push({ name: 'approvals' })">
+                  去审批中心 →
+                </el-button>
+              </div>
+            </template>
+          </el-alert>
         </div>
       </div>
 
@@ -409,5 +417,11 @@ async function send() {
 }
 .send-btn {
   height: 40px;
+}
+.draft-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 </style>

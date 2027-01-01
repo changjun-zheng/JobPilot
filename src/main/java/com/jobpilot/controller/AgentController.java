@@ -34,12 +34,14 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -178,6 +180,29 @@ public class AgentController {
             return new ApprovalResponse(draftId, draft.getToolName(), draft.getStatus(),
                     draft.getResultRef(), writtenMemoryIds, candidates);
         }
+    }
+
+    /** 审批列表摘要（审批中心用；不返回载荷与候选清单，详情接口按 draftId 再取） */
+    public record ApprovalSummaryView(
+            String draftId,
+            String toolName,
+            String status,
+            String resultRef,
+            LocalDateTime createdAt
+    ) {
+        static ApprovalSummaryView from(AgentApprovalDraftEntity draft) {
+            return new ApprovalSummaryView(draft.getId(), draft.getToolName(), draft.getStatus(),
+                    draft.getResultRef(), draft.getCreatedAt());
+        }
+    }
+
+    /** 当前租户最近审批草稿列表（按创建时间倒序，limit 默认 50、最大 100） */
+    @GetMapping("/approvals")
+    public ApiResponse<List<ApprovalSummaryView>> approvals(
+            @RequestParam(defaultValue = "50") int limit) {
+        return ApiResponse.ok(approvalDraftService.listRecent(limit).stream()
+                .map(ApprovalSummaryView::from)
+                .toList());
     }
 
     /** 审批请求体；整个 body 可省略，缺省即「整批通过」。仅批量草稿接受 selectedCandidateIds */

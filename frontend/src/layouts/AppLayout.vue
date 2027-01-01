@@ -10,6 +10,7 @@ const auth = useAuthStore()
 
 const navItems = [
   { index: '/chat', label: '对话' },
+  { index: '/approvals', label: '审批中心' },
   { index: '/interview', label: '面试模拟' },
   { index: '/knowledge', label: '知识库' },
   { index: '/account', label: '账号' },

@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
+import java.util.List;
 
 /**
  * HITL 审批草稿（ARCHITECTURE.md §4.4）。
@@ -178,6 +179,17 @@ public class ApprovalDraftService {
 
     public AgentApprovalDraftEntity get(String draftId) {
         return draftMapper.selectById(draftId);
+    }
+
+    /**
+     * 当前租户最近的审批草稿（按创建时间倒序，最多 {@code limit} 条，上限 100）。
+     * <p>租户过滤由 MyBatis-Plus 拦截器注入，调用方不传 userId。</p>
+     */
+    public List<AgentApprovalDraftEntity> listRecent(int limit) {
+        int safeLimit = limit <= 0 ? 50 : Math.min(limit, 100);
+        return draftMapper.selectList(new QueryWrapper<AgentApprovalDraftEntity>()
+                .orderByDesc("created_at")
+                .last("LIMIT " + safeLimit));
     }
 
     private String sha256(String value) {
