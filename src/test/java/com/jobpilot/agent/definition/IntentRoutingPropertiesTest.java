@@ -2,6 +2,8 @@ package com.jobpilot.agent.definition;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 class IntentRoutingPropertiesTest {
@@ -13,6 +15,35 @@ class IntentRoutingPropertiesTest {
         assertThat(props.isEnabled()).isTrue();
         assertThat(props.getMinScore()).isEqualTo(2);
         assertThat(props.getMinMargin()).isEqualTo(1);
+        assertThat(props.getLlmFallback()).isNotNull();
+        assertThat(props.getLlmFallback().isEnabled()).isFalse();
+        assertThat(props.getLlmFallback().getTimeout()).isEqualTo(Duration.ofSeconds(5));
+        assertThat(props.getLlmFallback().getMaxMessageChars()).isEqualTo(1500);
+    }
+
+    @Test
+    void llmFallbackInvalidValuesFallBackToDefaults() {
+        IntentRoutingProperties.LlmFallback fallback = new IntentRoutingProperties.LlmFallback();
+        fallback.setTimeout(Duration.ZERO);
+        fallback.setMaxMessageChars(0);
+        assertThat(fallback.getTimeout()).isEqualTo(Duration.ofSeconds(5));
+        assertThat(fallback.getMaxMessageChars()).isEqualTo(1500);
+
+        fallback.setTimeout(Duration.ofMillis(-1));
+        fallback.setMaxMessageChars(-10);
+        assertThat(fallback.getTimeout()).isEqualTo(Duration.ofSeconds(5));
+        assertThat(fallback.getMaxMessageChars()).isEqualTo(1500);
+
+        fallback.setTimeout(null);
+        fallback.setMaxMessageChars(800);
+        fallback.setEnabled(true);
+        assertThat(fallback.getTimeout()).isEqualTo(Duration.ofSeconds(5));
+        assertThat(fallback.getMaxMessageChars()).isEqualTo(800);
+        assertThat(fallback.isEnabled()).isTrue();
+
+        IntentRoutingProperties props = new IntentRoutingProperties();
+        props.setLlmFallback(null);
+        assertThat(props.getLlmFallback().isEnabled()).isFalse();
     }
 
     @Test

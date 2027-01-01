@@ -7,10 +7,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class AgentRouterTest {
 
@@ -109,5 +114,69 @@ class AgentRouterTest {
         AgentRouter disabled = new AgentRouter(registry, new IntentRouter(props));
 
         assertThat(disabled.resolve(null, null, "开始模拟面试")).isEqualTo("job_copilot");
+    }
+
+    // ── 11.7：首轮 LLM 意图兜底 ─────────────────────────────
+
+    @Test
+    void deterministicRuleHitSkipsLlmFallback() {
+        IntentLlmFallback fallback = mock(IntentLlmFallback.class);
+        AgentRegistry registry = registry();
+        AgentRouter withFallback = new AgentRouter(registry, new IntentRouter(new IntentRoutingProperties()), fallback);
+
+        assertThat(withFallback.resolve(null, null, "开始模拟面试")).isEqualTo("interviewer");
+        assertThat(withFallback.resolve(null, null, "帮我整理记忆")).isEqualTo("memory_curator");
+        verifyNoInteractions(fallback);
+    }
+
+    @Test
+    void ruleMissUsesLlmFallbackWhenItReturnsRegisteredSpecialist() {
+        IntentLlmFallback fallback = mock(IntentLlmFallback.class);
+        when(fallback.classify(anyString())).thenReturn(Optional.of("interviewer"));
+        AgentRouter withFallback = new AgentRouter(registry(), new IntentRouter(new IntentRoutingProperties()), fallback);
+
+        assertThat(withFallback.resolve(null, null, "帮我准备一下技术面")).isEqualTo("interviewer");
+    }
+
+    @Test
+    void explicitAgentAndBoundConversationSkipLlmFallback() {
+        IntentLlmFallback fallback = mock(IntentLlmFallback.class);
+        when(fallback.classify(anyString())).thenReturn(Optional.of("interviewer"));
+        AgentRouter withFallback = new AgentRouter(registry(), new IntentRouter(new IntentRoutingProperties()), fallback);
+
+        assertThat(withFallback.resolve("job_copilot", null, "帮我准备一下技术面")).isEqualTo("job_copilot");
+        assertThat(withFallback.resolve(null, "memory_curator", "帮我准备一下技术面")).isEqualTo("memory_curator");
+        verifyNoInteractions(fallback);
+    }
+
+    @Test
+    void fallbackOutputDefaultOrUnknownFallsBackToJobCopilot() {
+        AgentRegistry registry = registry();
+        IntentRouter router = new IntentRouter(new IntentRoutingProperties());
+        IntentLlmFallback returnsDefault = mock(IntentLlmFallback.class);
+        when(returnsDefault.classify(anyString())).thenReturn(Optional.of("job_copilot"));
+        AgentRouter first = new AgentRouter(registry, router, returnsDefault);
+        assertThat(first.resolve(null, null, "帮我准备一下技术面")).isEqualTo("job_copilot");
+
+        IntentLlmFallback returnsUnknown = mock(IntentLlmFallback.class);
+        when(returnsUnknown.classify(anyString())).thenReturn(Optional.of("ghost"));
+        AgentRouter second = new AgentRouter(registry, router, returnsUnknown);
+        assertThat(second.resolve(null, null, "帮我准备一下技术面")).isEqualTo("job_copilot");
+    }
+
+    @Test
+    void legacyTwoArgConstructorHasNoLlmFallback() {
+        AgentRegistry registry = registry();
+        AgentRouter legacy = new AgentRouter(registry, new IntentRouter(new IntentRoutingProperties()));
+
+        assertThat(legacy.resolve(null, null, "帮我准备一下技术面")).isEqualTo("job_copilot");
+    }
+
+    private AgentRegistry registry() {
+        return new AgentRegistry(List.of(
+                new AgentDefinition("job_copilot", "求职", "d", "p", Set.of(), true, null, null),
+                new AgentDefinition("memory_curator", "记忆", "d", "p", Set.of(), false, 3, 3),
+                new AgentDefinition("interviewer", "面试", "d", "p", Set.of(), true, null, null)
+        ), new AgentToolRegistry(List.of()));
     }
 }

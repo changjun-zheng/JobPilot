@@ -126,6 +126,11 @@ jobpilot:
       enabled: true
       min-score: 2
       min-margin: 1
+      # P1 11.7 可选 LLM 意图兜底（默认关闭；开启后规则未命中的首轮消息追加一次模型分类）
+      llm-fallback:
+        enabled: false
+        timeout: 5s
+        max-message-chars: 1500
     # P1 子 Agent 委托：主 Agent 可把独立子任务同步交给专家子 Agent（上下文隔离，递归深度 1）
     delegation:
       enabled: true
