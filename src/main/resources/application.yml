@@ -121,6 +121,11 @@ jobpilot:
       fallback-model: ${JOBPILOT_AGENT_FALLBACK_MODEL:}
       failure-threshold: 3
       cooldown: 30s
+    # P1 首轮确定性意图路由（中文强信号打分；最高分达阈值且领先次高分才偏离默认 Agent）
+    intent-routing:
+      enabled: true
+      min-score: 2
+      min-margin: 1
     # I-6 P0-d 输入/输出护栏
     guard:
       max-message-chars: 8000

@@ -69,7 +69,8 @@ class AgentChatServiceTest {
         inputGuardrail = mock(InputGuardrail.class);
         AgentRegistry registry = new AgentRegistry(List.of(
                 new AgentDefinition("job_copilot", "求职助手", "默认", "prompt", java.util.Set.of(), true, null, null),
-                new AgentDefinition("memory_curator", "记忆整理", "整理", "prompt", java.util.Set.of(), false, 3, 3)
+                new AgentDefinition("memory_curator", "记忆整理", "整理", "prompt", java.util.Set.of(), false, 3, 3),
+                new AgentDefinition("interviewer", "面试官", "面试", "prompt", java.util.Set.of(), false, 3, 3)
         ), new AgentToolRegistry(List.of()));
         service = new AgentChatService(agentRunner, conversationService,
                 new AgentRouter(registry), contextProperties, summarizer, memoryRecallService, registry,
@@ -360,6 +361,71 @@ class AgentChatServiceTest {
             this.errorCode = code;
             this.errorMessage = message;
         }
+    }
+
+    // ── 11.5a：首轮意图路由与多 Agent 绑定 ─────────────────────
+
+    @Test
+    void firstTurnIntentRoutingBindsMatchedSpecialist() {
+        ConversationEntity bound = conversation(CONV);
+        bound.setAgentId("interviewer");
+        when(conversationService.create(TENANT, "开始模拟面试", "interviewer")).thenReturn(bound);
+        when(conversationService.loadWindowAfter(eq(CONV), eq(0), anyInt())).thenReturn(List.of());
+        when(agentRunner.run(any())).thenReturn(result(FinishReason.STOP, "第一题"));
+
+        service.chat(null, "开始模拟面试");
+
+        verify(conversationService).create(TENANT, "开始模拟面试", "interviewer");
+        ArgumentCaptor<AgentRunner.RunRequest> captor = ArgumentCaptor.forClass(AgentRunner.RunRequest.class);
+        verify(agentRunner).run(captor.capture());
+        assertThat(captor.getValue().agentId()).isEqualTo("interviewer");
+    }
+
+    @Test
+    void explicitAgentStillOverridesFirstTurnIntent() {
+        when(conversationService.create(TENANT, "开始模拟面试", "job_copilot")).thenReturn(conversation(CONV));
+        when(conversationService.loadWindowAfter(eq(CONV), eq(0), anyInt())).thenReturn(List.of());
+        when(agentRunner.run(any())).thenReturn(result(FinishReason.STOP, "好"));
+
+        service.chat(null, "job_copilot", "开始模拟面试");
+
+        verify(conversationService).create(TENANT, "开始模拟面试", "job_copilot");
+        ArgumentCaptor<AgentRunner.RunRequest> captor = ArgumentCaptor.forClass(AgentRunner.RunRequest.class);
+        verify(agentRunner).run(captor.capture());
+        assertThat(captor.getValue().agentId()).isEqualTo("job_copilot");
+    }
+
+    @Test
+    void boundConversationIsNotReassignedByMessageIntent() {
+        ConversationEntity bound = conversation(CONV);
+        bound.setAgentId("job_copilot");
+        when(conversationService.get(CONV)).thenReturn(bound);
+        when(conversationService.loadWindowAfter(eq(CONV), eq(0), anyInt())).thenReturn(List.of());
+        when(agentRunner.run(any())).thenReturn(result(FinishReason.STOP, "继续帮你"));
+
+        service.chat(CONV, "开始模拟面试");
+
+        verify(conversationService, never()).create(anyString(), anyString(), anyString());
+        ArgumentCaptor<AgentRunner.RunRequest> captor = ArgumentCaptor.forClass(AgentRunner.RunRequest.class);
+        verify(agentRunner).run(captor.capture());
+        assertThat(captor.getValue().agentId()).isEqualTo("job_copilot");
+    }
+
+    @Test
+    void chatStreamUsesSameFirstTurnIntentRouting() {
+        ConversationEntity bound = conversation(CONV);
+        bound.setAgentId("interviewer");
+        when(conversationService.create(TENANT, "开始模拟面试", "interviewer")).thenReturn(bound);
+        when(conversationService.loadWindowAfter(eq(CONV), eq(0), anyInt())).thenReturn(List.of());
+        when(agentRunner.run(any(AgentRunner.RunRequest.class), any(AgentRunSink.class)))
+                .thenReturn(result(FinishReason.STOP, "第一题"));
+
+        service.chatStream(null, null, "开始模拟面试", new RecordingSink());
+
+        verify(conversationService).create(TENANT, "开始模拟面试", "interviewer");
+        ArgumentCaptor<AgentRunner.RunRequest> captor = ArgumentCaptor.forClass(AgentRunner.RunRequest.class);
+        verify(agentRunner).run(captor.capture(), any(AgentRunSink.class));
+        assertThat(captor.getValue().agentId()).isEqualTo("interviewer");
     }
 
     // ── helpers ───────────────────────────────────────────────

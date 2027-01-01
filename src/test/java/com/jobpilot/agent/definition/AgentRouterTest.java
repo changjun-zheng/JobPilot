@@ -64,4 +64,50 @@ class AgentRouterTest {
                             .contains("新建会话");
                 });
     }
+
+    // ── 11.5a：首轮确定性意图路由 ─────────────────────────────
+
+    @Test
+    void firstTurnIntentRoutesToMatchedSpecialist() {
+        assertThat(router.resolve(null, null, "开始模拟面试")).isEqualTo("interviewer");
+        assertThat(router.resolve("  ", "", "帮我整理记忆")).isEqualTo("memory_curator");
+    }
+
+    @Test
+    void explicitAgentOverridesIntentOnFirstTurn() {
+        assertThat(router.resolve("job_copilot", null, "开始模拟面试")).isEqualTo("job_copilot");
+    }
+
+    @Test
+    void boundConversationIgnoresMessageIntentAndKeepsBinding() {
+        assertThat(router.resolve(null, "job_copilot", "开始模拟面试")).isEqualTo("job_copilot");
+        assertThat(router.resolve(null, "memory_curator", "开始模拟面试")).isEqualTo("memory_curator");
+        assertThatThrownBy(() -> router.resolve("interviewer", "job_copilot", "开始模拟面试"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.code()).isEqualTo(ErrorCode.BAD_REQUEST));
+    }
+
+    @Test
+    void intentTargetMissingFromRegistryFallsBackToDefault() {
+        AgentRegistry minimal = new AgentRegistry(List.of(
+                new AgentDefinition("job_copilot", "求职", "d", "p", Set.of(), true, null, null)
+        ), new AgentToolRegistry(List.of()));
+        AgentRouter minimalRouter = new AgentRouter(minimal);
+
+        assertThat(minimalRouter.resolve(null, null, "开始模拟面试")).isEqualTo("job_copilot");
+        assertThat(minimalRouter.resolve(null, null, "帮我整理记忆")).isEqualTo("job_copilot");
+    }
+
+    @Test
+    void disabledIntentRoutingFallsBackToDefault() {
+        AgentRegistry registry = new AgentRegistry(List.of(
+                new AgentDefinition("job_copilot", "求职", "d", "p", Set.of(), true, null, null),
+                new AgentDefinition("interviewer", "面试", "d", "p", Set.of(), true, null, null)
+        ), new AgentToolRegistry(List.of()));
+        IntentRoutingProperties props = new IntentRoutingProperties();
+        props.setEnabled(false);
+        AgentRouter disabled = new AgentRouter(registry, new IntentRouter(props));
+
+        assertThat(disabled.resolve(null, null, "开始模拟面试")).isEqualTo("job_copilot");
+    }
 }

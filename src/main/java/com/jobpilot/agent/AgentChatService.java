@@ -140,7 +140,7 @@ public class AgentChatService {
         ConversationEntity conversation;
         String resolvedAgentId;
         if (firstTurn) {
-            resolvedAgentId = agentRouter.resolve(agentId, null);
+            resolvedAgentId = agentRouter.resolve(agentId, null, message);
             conversation = conversationService.create(userId, message, resolvedAgentId);
         } else {
             conversation = conversationService.get(conversationId);
