@@ -1,0 +1,93 @@
+"""JobPilot 前端 Playwright 冒烟测试。
+
+用法（本地 Python 需安装 playwright）：
+    python frontend/e2e/smoke.py
+可选环境变量：
+    JOBPILOT_FE_URL            默认 http://127.0.0.1:5173
+    JOBPILOT_BROWSER_PATH      浏览器可执行文件路径；缺省用 Playwright 自带 chromium
+    JOBPILOT_E2E_SHOTS         截图输出目录；默认系统临时目录/jobpilot-ui-shots
+"""
+import json
+import os
+import sys
+import uuid
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+BASE = os.environ.get("JOBPILOT_FE_URL", "http://127.0.0.1:5173").rstrip("/")
+BROWSER = os.environ.get("JOBPILOT_BROWSER_PATH") or None
+DEFAULT_EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+if BROWSER is None and Path(DEFAULT_EDGE).exists():
+    BROWSER = DEFAULT_EDGE
+OUT = Path(os.environ.get("JOBPILOT_E2E_SHOTS", str(Path(os.environ.get("TEMP", ".")) / "jobpilot-ui-shots")))
+OUT.mkdir(parents=True, exist_ok=True)
+
+report = {"pages": [], "console_errors": [], "failed_requests": [], "page_errors": []}
+email = f"ui-{uuid.uuid4().hex[:8]}@example.com"
+password = "Test12345!"
+
+with sync_playwright() as p:
+    launch_kwargs = {"headless": True}
+    if BROWSER:
+        launch_kwargs["executable_path"] = BROWSER
+    browser = p.chromium.launch(**launch_kwargs)
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    page.on("console", lambda m: report["console_errors"].append(m.text) if m.type == "error" else None)
+    page.on("pageerror", lambda e: report["page_errors"].append(str(e)))
+    page.on("requestfailed", lambda r: report["failed_requests"].append(f"{r.method} {r.url} {r.failure}"))
+
+    page.goto(BASE + "/login", wait_until="networkidle")
+    page.screenshot(path=str(OUT / "01-login.png"))
+    page.get_by_role("tab", name="注册").click()
+    page.locator("input[placeholder='you@example.com']:visible").fill(email)
+    page.locator("input[placeholder='至少 8 位']:visible").fill(password)
+    page.locator("input[placeholder='再次输入密码']:visible").fill(password)
+    page.locator(".el-tab-pane:visible .consent .el-checkbox__input").click()
+    page.locator(".el-tab-pane:visible button:has-text('注册并登录')").click()
+    page.wait_for_url("**/chat", timeout=15000)
+    page.wait_for_timeout(1000)
+    report["registered"] = email
+
+    for path, name in [
+        ("/chat", "对话"), ("/approvals", "审批中心"), ("/applications", "投递看板"),
+        ("/profile", "求职画像"), ("/interview", "面试模拟"), ("/knowledge", "知识库"),
+        ("/account", "账号"),
+    ]:
+        page.goto(BASE + path, wait_until="networkidle")
+        page.wait_for_timeout(600)
+        body = page.locator("body").inner_text()
+        ok = name in body
+        report["pages"].append({"path": path, "expected": name, "ok": ok})
+        page.screenshot(path=str(OUT / f"03-{path.strip('/')}.png"), full_page=True)
+        if not ok:
+            raise AssertionError(f"页面 {path} 未包含预期标题「{name}」")
+
+    # 画像页实际填写并保存，验证前后端联调
+    page.goto(BASE + "/profile", wait_until="networkidle")
+    inputs = page.locator("input[type=text], textarea")
+    if inputs.count() >= 4:
+        inputs.nth(0).fill("2028 届 Java 后端")
+        inputs.nth(1).fill("Java 后端开发")
+        inputs.nth(2).fill("杭州、深圳")
+        inputs.nth(3).fill("Java, Spring Boot, MySQL, Redis")
+        page.get_by_role("button", name="保存").click()
+        page.wait_for_timeout(1200)
+        report["profile_save_toast"] = page.locator(".el-message").all_inner_texts()
+        if not any("已保存" in t for t in report["profile_save_toast"]):
+            raise AssertionError(f"画像保存未出现成功提示：{report['profile_save_toast']}")
+        page.screenshot(path=str(OUT / "04-profile-saved.png"), full_page=True)
+
+    page.goto(BASE + "/account", wait_until="networkidle")
+    page.wait_for_timeout(600)
+    acct = page.locator("body").inner_text()
+    report["account_has_quota"] = "今日 token 配额" in acct
+    report["account_has_export"] = "导出我的数据" in acct
+    if not report["account_has_quota"] or not report["account_has_export"]:
+        raise AssertionError("账号页缺少配额条或导出按钮")
+    browser.close()
+
+print(json.dumps(report, ensure_ascii=False, indent=2))
+if report["console_errors"] or report["page_errors"] or report["failed_requests"]:
+    print("存在前端运行期错误，冒烟失败", file=sys.stderr)
+    sys.exit(1)
