@@ -4,9 +4,13 @@ import { ElMessage } from 'element-plus'
 import { getUsageSummary, type UsageSummary } from '@/api/usage'
 import { exportMyData } from '@/api/export'
 import { getQuota, type QuotaStatus } from '@/api/quota'
+import { getPlan, redeemCode, type PlanView } from '@/api/billing'
 
 const summary = ref<UsageSummary>()
 const quota = ref<QuotaStatus>()
+const plan = ref<PlanView>()
+const redeemInput = ref('')
+const redeeming = ref(false)
 const loading = ref(false)
 const exporting = ref(false)
 const range = ref<[string, string] | null>(null)
@@ -52,10 +56,30 @@ async function load() {
     }
     summary.value = await getUsageSummary(params)
     quota.value = await getQuota()
+    plan.value = await getPlan().catch(() => undefined)
   } catch {
     /* 拦截器已提示 */
   } finally {
     loading.value = false
+  }
+}
+
+/** 兑换码：演示模式，不接支付渠道 */
+async function redeem() {
+  const code = redeemInput.value.trim()
+  if (!code) {
+    ElMessage.warning('请输入兑换码')
+    return
+  }
+  redeeming.value = true
+  try {
+    plan.value = await redeemCode(code)
+    redeemInput.value = ''
+    ElMessage.success('兑换成功，套餐有效期已更新')
+  } catch {
+    /* 兑换码无效等由拦截器提示 */
+  } finally {
+    redeeming.value = false
   }
 }
 
@@ -201,6 +225,33 @@ onMounted(load)
     </section>
 
     <section>
+      <h2 class="section-title">订阅套餐</h2>
+      <div class="panel panel-pad plan-panel">
+        <div class="plan-head">
+          <div class="plan-title-wrap">
+            <strong class="plan-name">{{ plan?.plan === 'PRO' ? 'PRO 会员' : '免费版' }}</strong>
+            <span class="note">
+              {{ plan?.expiresAt ? `有效期至 ${plan.expiresAt.slice(0, 10)}` : '未开通付费套餐' }}
+            </span>
+          </div>
+          <ul class="plan-features">
+            <li v-for="f in plan?.features ?? []" :key="f">{{ f }}</li>
+          </ul>
+        </div>
+        <div class="redeem-row">
+          <el-input
+            v-model="redeemInput"
+            class="redeem-input"
+            placeholder="输入兑换码，如 JOBPILOT-PRO-30"
+            @keyup.enter="redeem"
+          />
+          <el-button :loading="redeeming" @click="redeem">兑换</el-button>
+        </div>
+        <p class="note">演示模式：暂不接支付渠道，兑换码 JOBPILOT-PRO-30 / JOBPILOT-PRO-365 可延长 PRO 有效期。</p>
+      </div>
+    </section>
+
+    <section>
       <h2 class="section-title">数据管理</h2>
       <div class="data-list">
         <div class="data-row">
@@ -306,6 +357,44 @@ onMounted(load)
   box-shadow: var(--shadow-card);
 }
 
+.plan-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 32px;
+  flex-wrap: wrap;
+}
+
+.plan-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.plan-name {
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.plan-features {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.redeem-row {
+  display: flex;
+  gap: 10px;
+  margin: 16px 0 8px;
+}
+
+.redeem-input {
+  max-width: 320px;
+}
+
 .data-row {
   display: flex;
   align-items: center;
@@ -359,6 +448,14 @@ onMounted(load)
   .date-range {
     max-width: 100%;
     width: 100%;
+  }
+
+  .redeem-row {
+    flex-wrap: wrap;
+  }
+
+  .redeem-input {
+    max-width: none;
   }
 
   .data-row {

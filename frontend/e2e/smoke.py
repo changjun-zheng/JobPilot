@@ -82,9 +82,10 @@ with sync_playwright() as p:
         raise AssertionError(f"顶栏选中态不对：{active_nav}")
 
     for path, name in [
-        ("/chat", "对话"), ("/approvals", "审批中心"), ("/applications", "投递看板"),
+        ("/chat", "对话"), ("/jobs", "找岗位"), ("/match", "岗位匹配"),
+        ("/approvals", "审批中心"), ("/applications", "投递看板"),
         ("/profile", "求职画像"), ("/interview", "面试模拟"), ("/knowledge", "知识库"),
-        ("/account", "账号"),
+        ("/memories", "长期记忆"), ("/account", "账号"),
     ]:
         page.goto(BASE + path, wait_until="networkidle")
         page.wait_for_timeout(600)
@@ -115,8 +116,36 @@ with sync_playwright() as p:
     acct = page.locator("body").inner_text()
     report["account_has_quota"] = "今日 token 配额" in acct
     report["account_has_export"] = "导出我的数据" in acct
-    if not report["account_has_quota"] or not report["account_has_export"]:
-        raise AssertionError("账号页缺少配额条或导出按钮")
+    report["account_has_plan"] = "订阅套餐" in acct
+    if not report["account_has_quota"] or not report["account_has_export"] or not report["account_has_plan"]:
+        raise AssertionError("账号页缺少配额条、套餐或导出按钮")
+
+    # 岗位匹配：刚保存的画像含 Java / Spring Boot / MySQL / Redis，JD 里的 Kafka 应为缺口
+    page.goto(BASE + "/match", wait_until="networkidle")
+    page.wait_for_timeout(600)
+    page.locator("textarea").fill("岗位职责：要求 2 年以上经验，熟悉 Java、Spring Boot、MySQL、Kafka 与 Docker。")
+    page.get_by_role("button", name="开始匹配").click()
+    page.wait_for_selector(".result .score strong", timeout=10000)
+    page.wait_for_timeout(300)
+    report["match_score"] = page.locator(".result .score strong").inner_text().strip()
+    hit_tates = page.locator(".result .tag.hit").all_inner_texts()
+    miss_tags = page.locator(".result .tag.miss").all_inner_texts()
+    report["match_hit_has_java"] = "Java" in hit_tates
+    report["match_miss_has_kafka"] = "Kafka" in miss_tags
+    if not report["match_hit_has_java"] or not report["match_miss_has_kafka"]:
+        raise AssertionError(f"匹配结果不符合预期：hit={hit_tates} miss={miss_tags}")
+    page.screenshot(path=str(OUT / "03-match-result.png"), full_page=True)
+
+    # 找岗位：公司目录能加载（有数据时给出卡片数与「匹配诊断」入口）
+    page.goto(BASE + "/jobs", wait_until="networkidle")
+    page.wait_for_timeout(600)
+    report["jobs_company_cards"] = page.locator(".job-card").count()
+    if report["jobs_company_cards"] > 0:
+        page.locator(".job-card .link-btn", has_text="匹配诊断").first.click()
+        page.wait_for_url("**/match**", timeout=10000)
+        report["jobs_to_match_navigated"] = True
+    else:
+        report["jobs_to_match_navigated"] = False
 
     # 投递看板：通过弹窗真实新增一条投递，验证表单与统计联动
     page.goto(BASE + "/applications", wait_until="networkidle")
@@ -136,7 +165,7 @@ with sync_playwright() as p:
     # 移动端：核心页面不允许出现横向溢出
     page.set_viewport_size({"width": 390, "height": 844})
     mobile_overflow = {}
-    for path in ["/chat", "/applications", "/profile", "/account"]:
+    for path in ["/chat", "/jobs", "/match", "/applications", "/profile", "/memories", "/account"]:
         page.goto(BASE + path, wait_until="networkidle")
         page.wait_for_timeout(500)
         overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")

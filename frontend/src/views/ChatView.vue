@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Aim, ArrowRight, Compass, EditPen, Microphone, Top } from '@element-plus/icons-vue'
-import { streamAgent } from '@/api/agent'
+import { streamAgent, listAgents, type AgentInfo } from '@/api/agent'
 import type { AgentRunResult, AgentStep } from '@/api/agent'
 import {
   deleteConversation,
@@ -58,6 +58,10 @@ const input = ref('')
 const sending = ref(false)
 const loadingThread = ref(false)
 
+/** 新会话可选的 Agent（来自 GET /api/v1/agents）；auto = 交服务端按首轮意图自动选 */
+const agents = ref<AgentInfo[]>([])
+const agentId = ref('auto')
+
 const threadRef = ref<HTMLElement>()
 
 const threadTitle = computed(
@@ -82,6 +86,13 @@ onMounted(async () => {
   if (conversations.value.length > 0) {
     await selectConversation(conversations.value[0]!.id)
   }
+  void listAgents()
+    .then((list) => {
+      agents.value = list
+    })
+    .catch(() => {
+      /* 拿不到 Agent 目录时保持「自动判断」 */
+    })
 })
 
 async function selectConversation(id: string) {
@@ -108,6 +119,7 @@ function newChat() {
   if (sending.value) return
   activeId.value = null
   items.value = []
+  agentId.value = 'auto'
 }
 
 function useStarter(prompt: string) {
@@ -157,7 +169,11 @@ async function send() {
   let gotDone = false
 
   try {
-    await streamAgent(text, activeId.value ?? undefined, {
+    // agentId 只在首轮（新会话）传：会话一旦建立就跟随服务端的会话绑定
+    await streamAgent(
+      text,
+      activeId.value ?? undefined,
+      {
       onStart: (start) => {
         if (start.conversationId) {
           activeId.value = start.conversationId
@@ -192,7 +208,10 @@ async function send() {
         // 与同步路径一致：移除「正在输入」占位，保留用户消息便于重试
         items.value = items.value.filter((i) => i.key !== pendingKey)
       },
-    })
+      },
+      undefined,
+      activeId.value ? undefined : agentId.value === 'auto' ? undefined : agentId.value,
+    )
   } catch {
     if (!gotDone) {
       items.value = items.value.filter((i) => i.key !== pendingKey)
@@ -247,6 +266,16 @@ async function send() {
     <section class="thread">
       <header class="thread-head">
         <h1 class="thread-title">{{ threadTitle }}</h1>
+        <el-select
+          v-if="!activeId && agents.length > 1"
+          v-model="agentId"
+          class="agent-select"
+          size="small"
+          aria-label="选择助手"
+        >
+          <el-option value="auto" label="自动判断助手" />
+          <el-option v-for="a in agents" :key="a.id" :value="a.id" :label="a.displayName" />
+        </el-select>
       </header>
 
       <div ref="threadRef" v-loading="loadingThread" class="messages">
@@ -464,10 +493,17 @@ async function send() {
 .thread-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   flex-shrink: 0;
   min-height: 52px;
   padding: 0 24px;
   border-bottom: 1px solid var(--border);
+}
+
+.agent-select {
+  width: 168px;
+  flex-shrink: 0;
 }
 
 .thread-title {

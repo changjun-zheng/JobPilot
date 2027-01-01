@@ -59,18 +59,33 @@ export function runAgent(message: string, conversationId?: string): Promise<Agen
 
 const API_BASE = (import.meta.env.VITE_API_BASE ?? '/api/v1').replace(/\/$/, '')
 
+/** GET /api/v1/agents 的返回项（只含展示信息与工具名，不含 systemPrompt） */
+export interface AgentInfo {
+  id: string
+  displayName: string
+  description: string
+  tools: string[]
+}
+
+export function listAgents(): Promise<AgentInfo[]> {
+  return request<AgentInfo[]>({ url: '/agents', method: 'get' })
+}
+
 /**
  * 流式对话（P0-e）：用 fetch + ReadableStream 消费后端命名 SSE 事件
  * start / delta / step / done / error。
  *
  * 非 2xx（如入口护栏拦截、限流）由后端返回普通 JSON ApiResponse，这里统一转成 onError 回调；
  * 网络中断或流在 done/error 之前关闭也通过 onError 上报，不让异常泄漏到调用方。
+ *
+ * agentId 只在首轮（新会话）生效：服务端把它绑定到会话，之后跟随会话绑定。
  */
 export async function streamAgent(
   message: string,
   conversationId: string | undefined,
   handlers: AgentStreamHandlers,
   signal?: AbortSignal,
+  agentId?: string,
 ): Promise<void> {
   const token = useAuthStore().token
   let response: Response
@@ -82,7 +97,7 @@ export async function streamAgent(
         Accept: 'text/event-stream',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify({ message, conversationId: conversationId ?? null }),
+      body: JSON.stringify({ message, conversationId: conversationId ?? null, agentId: agentId ?? null }),
       signal,
     })
   } catch (e) {

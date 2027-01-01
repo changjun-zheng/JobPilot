@@ -26,8 +26,10 @@ const FOOTER_GROUPS = [
     title: '工作区',
     links: [
       { to: '/chat', label: '对话' },
-      { to: '/approvals', label: '审批中心' },
+      { to: '/jobs', label: '找岗位' },
+      { to: '/match', label: '岗位匹配' },
       { to: '/applications', label: '投递看板' },
+      { to: '/approvals', label: '审批中心' },
     ],
   },
   {
@@ -40,7 +42,10 @@ const FOOTER_GROUPS = [
   },
   {
     title: '账户',
-    links: [{ to: '/account', label: '账号与用量' }],
+    links: [
+      { to: '/memories', label: '长期记忆' },
+      { to: '/account', label: '账号与用量' },
+    ],
   },
 ]
 
@@ -70,7 +75,6 @@ function onAccountCommand(command: string) {
             class="nav-item"
             :class="{ active: route.path === item.to }"
           >
-            <el-icon><component :is="item.icon" /></el-icon>
             <span>{{ item.label }}</span>
           </router-link>
         </nav>
@@ -200,12 +204,12 @@ function onAccountCommand(command: string) {
   background: var(--surface-3);
 }
 
+/* 胶囊导航只放文字（十项带图标放不下）；图标留给抽屉 */
 .nav-item {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   height: 34px;
-  padding: 0 14px;
+  padding: 0 11px;
   border-radius: 999px;
   color: var(--text-2);
   font-size: 13.5px;
@@ -213,10 +217,6 @@ function onAccountCommand(command: string) {
   text-decoration: none;
   white-space: nowrap;
   transition: color 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
-}
-
-.nav-item .el-icon {
-  font-size: 16px;
 }
 
 .nav-item:hover {
@@ -443,8 +443,16 @@ function onAccountCommand(command: string) {
   }
 }
 
-/* 顶栏放不下七项时收起胶囊导航，改用抽屉 */
-@media (max-width: 1000px) {
+/* 右下角悬浮入口会盖到页脚最右一列，宽屏下给页脚留出位置 */
+@media (min-width: 721px) {
+  .footer-inner,
+  .footer-bottom {
+    padding-right: 150px;
+  }
+}
+
+/* 顶栏放不下十项时收起胶囊导航，改用抽屉 */
+@media (max-width: 1100px) {
   .nav-pill {
     display: none;
   }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Aim, Lightning, Notebook, Top } from '@element-plus/icons-vue'
 import { approveDraft } from '@/api/agent'
@@ -16,6 +17,7 @@ import { listCompanies, listPositions, type PlatformCompany, type PlatformPositi
 type Stage = 'setup' | 'interview' | 'report'
 
 const stage = ref<Stage>('setup')
+const route = useRoute()
 const loading = ref(false)
 
 // ── 设置 ──────────────────────────────────────────────
@@ -44,6 +46,11 @@ onMounted(async () => {
   try {
     positions.value = await listPositions()
     await loadCompanies()
+    // 从「找岗位」带 ?company=<id> 过来时直接勾上这家公司
+    const company = typeof route.query.company === 'string' ? route.query.company : ''
+    if (company && companies.value.some((c) => c.id === company)) {
+      setup.value.companyIds = [company]
+    }
   } catch {
     /* 拦截器已提示 */
   }

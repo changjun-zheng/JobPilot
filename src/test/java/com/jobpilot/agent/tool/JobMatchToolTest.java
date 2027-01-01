@@ -4,6 +4,7 @@ import com.jobpilot.ai.ApprovalMode;
 import com.jobpilot.ai.ToolExecutionContext;
 import com.jobpilot.ai.ToolExecutionResult;
 import com.jobpilot.domain.JobProfileEntity;
+import com.jobpilot.jobs.JobMatchService;
 import com.jobpilot.profile.JobProfileService;
 import org.junit.jupiter.api.Test;
 
@@ -14,7 +15,7 @@ import static org.mockito.Mockito.when;
 class JobMatchToolTest {
 
     private final JobProfileService profileService = mock(JobProfileService.class);
-    private final JobMatchTool tool = new JobMatchTool(profileService);
+    private final JobMatchTool tool = new JobMatchTool(profileService, new JobMatchService());
     private final ToolExecutionContext context =
             new ToolExecutionContext("tenant-a", "session-1", "trace-1", "call-1", ApprovalMode.AUTO);
 
@@ -39,7 +40,7 @@ class JobMatchToolTest {
                 .contains("MySQL").contains("Docker");
         assertThat(result.modelText()).contains("缺口技能：").contains("Kafka");
         assertThat(result.modelText()).contains("JD 要求 3 年");
-        JobMatchTool.MatchReport report = (JobMatchTool.MatchReport) result.data();
+        JobMatchService.MatchReport report = (JobMatchService.MatchReport) result.data();
         assertThat(report.requiredYears()).isEqualTo(3);
         assertThat(report.missingSkills()).contains("Kafka");
         assertThat(report.score()).isGreaterThan(0).isLessThan(100);
