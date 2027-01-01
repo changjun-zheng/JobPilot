@@ -6,9 +6,11 @@ import com.jobpilot.common.ErrorCode;
 import com.jobpilot.config.InterviewProperties;
 import com.jobpilot.domain.PlatformCompanyEntity;
 import com.jobpilot.domain.PlatformCompanyPositionEntity;
+import com.jobpilot.domain.PlatformJobEntity;
 import com.jobpilot.domain.PlatformPositionEntity;
 import com.jobpilot.mapper.PlatformCompanyMapper;
 import com.jobpilot.mapper.PlatformCompanyPositionMapper;
+import com.jobpilot.mapper.PlatformJobMapper;
 import com.jobpilot.mapper.PlatformPositionMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,18 +29,24 @@ import java.util.UUID;
 @Service
 public class PlatformAdminService {
 
+    /** JD 长度上限：与「岗位匹配」接口（{@code JobMatchController}）同一个上限，避免存得进去却匹配不了 */
+    static final int MAX_JOB_DESCRIPTION_CHARS = 20000;
+
     private final PlatformCompanyMapper companyMapper;
     private final PlatformPositionMapper positionMapper;
     private final PlatformCompanyPositionMapper companyPositionMapper;
+    private final PlatformJobMapper jobMapper;
     private final InterviewProperties interviewProps;
 
     public PlatformAdminService(PlatformCompanyMapper companyMapper,
                                 PlatformPositionMapper positionMapper,
                                 PlatformCompanyPositionMapper companyPositionMapper,
+                                PlatformJobMapper jobMapper,
                                 InterviewProperties interviewProps) {
         this.companyMapper = companyMapper;
         this.positionMapper = positionMapper;
         this.companyPositionMapper = companyPositionMapper;
+        this.jobMapper = jobMapper;
         this.interviewProps = interviewProps;
     }
 
@@ -154,7 +162,115 @@ public class PlatformAdminService {
                 .eq("position_id", positionId));
     }
 
+    // ── 职位（带 JD）────────────────────────────────────────────
+
+    /** 管理列表：**含已下架**；可按公司过滤；新的在前 */
+    public List<PlatformJobEntity> listJobs(String companyId) {
+        QueryWrapper<PlatformJobEntity> wrapper = new QueryWrapper<>();
+        if (companyId != null && !companyId.isBlank()) {
+            wrapper.eq("company_id", companyId.strip());
+        }
+        wrapper.orderByDesc("created_at").orderByAsc("id");
+        return jobMapper.selectList(wrapper);
+    }
+
+    /** 新建职位：公司必须存在且在架（下架公司名下不挂新职位） */
+    @Transactional
+    public PlatformJobEntity createJob(String companyId, String title, String location, String jobDescription) {
+        PlatformCompanyEntity company = requireCompany(companyId);
+        if (!"ACTIVE".equals(company.getStatus())) {
+            throw new ApiException(ErrorCode.BAD_REQUEST, "公司已下架，不能新建职位：" + company.getName());
+        }
+        PlatformJobEntity job = new PlatformJobEntity();
+        job.setId(UUID.randomUUID().toString());
+        job.setCompanyId(companyId.strip());
+        job.setTitle(requireLimitedText(title, "职位名称", 128));
+        job.setLocation(optionalLimited(location, "工作地点", 64));
+        job.setJobDescription(requireDescription(jobDescription));
+        job.setStatus("ACTIVE");
+        jobMapper.insert(job);
+        return job;
+    }
+
+    /** 部分更新：null = 不改；{@code location} 传空串 = 清空 */
+    @Transactional
+    public PlatformJobEntity updateJob(String id, String companyId, String title,
+                                       String location, String jobDescription) {
+        PlatformJobEntity job = requireJob(id);
+        if (companyId != null && !companyId.isBlank() && !companyId.strip().equals(job.getCompanyId())) {
+            PlatformCompanyEntity company = requireCompany(companyId.strip());
+            if (!"ACTIVE".equals(company.getStatus())) {
+                throw new ApiException(ErrorCode.BAD_REQUEST, "公司已下架，不能把职位改挂到它名下：" + company.getName());
+            }
+            job.setCompanyId(companyId.strip());
+        }
+        if (title != null && !title.isBlank()) {
+            job.setTitle(requireLimitedText(title, "职位名称", 128));
+        }
+        if (location != null) {
+            job.setLocation(optionalLimited(location, "工作地点", 64));
+        }
+        if (jobDescription != null && !jobDescription.isBlank()) {
+            job.setJobDescription(requireDescription(jobDescription));
+        }
+        jobMapper.updateById(job);
+        return job;
+    }
+
+    /** 下架职位：用户侧「找岗位」与详情立刻不可见；管理列表仍可见 */
+    @Transactional
+    public void archiveJob(String id) {
+        PlatformJobEntity job = requireJob(id);
+        job.setStatus("ARCHIVED");
+        jobMapper.updateById(job);
+    }
+
+    /** 重新上架 */
+    @Transactional
+    public PlatformJobEntity activateJob(String id) {
+        PlatformJobEntity job = requireJob(id);
+        job.setStatus("ACTIVE");
+        jobMapper.updateById(job);
+        return job;
+    }
+
     // ── 内部 ────────────────────────────────────────────────────
+
+    private PlatformJobEntity requireJob(String id) {
+        PlatformJobEntity job = id == null ? null : jobMapper.selectById(id);
+        if (job == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "职位不存在：" + id);
+        }
+        return job;
+    }
+
+    private String requireLimitedText(String value, String field, int max) {
+        String trimmed = requireText(value, field);
+        if (trimmed.length() > max) {
+            throw new ApiException(ErrorCode.BAD_REQUEST, field + "不能超过 " + max + " 个字符");
+        }
+        return trimmed;
+    }
+
+    private String optionalLimited(String value, String field, int max) {
+        String trimmed = blankToNull(value);
+        if (trimmed == null) {
+            return null;
+        }
+        if (trimmed.length() > max) {
+            throw new ApiException(ErrorCode.BAD_REQUEST, field + "不能超过 " + max + " 个字符");
+        }
+        return trimmed;
+    }
+
+    private String requireDescription(String value) {
+        String text = requireText(value, "岗位 JD");
+        if (text.length() > MAX_JOB_DESCRIPTION_CHARS) {
+            throw new ApiException(ErrorCode.BAD_REQUEST,
+                    "岗位 JD 不能超过 " + MAX_JOB_DESCRIPTION_CHARS + " 个字符");
+        }
+        return text;
+    }
 
     private PlatformCompanyEntity requireCompany(String id) {
         PlatformCompanyEntity company = companyMapper.selectById(id);

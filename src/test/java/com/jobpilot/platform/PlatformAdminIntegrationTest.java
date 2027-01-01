@@ -61,6 +61,10 @@ class PlatformAdminIntegrationTest extends MySqlIntegrationTestBase {
     private JdbcTemplate jdbcTemplate;
 
     private String tenant;
+    /** 本类用例创建的平台行：测试结束即清掉，避免测试数据混进用户端「找岗位 / 平台面经」 */
+    private final List<String> createdJobIds = new java.util.ArrayList<>();
+    private final List<String> createdCompanyIds = new java.util.ArrayList<>();
+    private final List<String> createdPositionIds = new java.util.ArrayList<>();
 
     @BeforeEach
     void setUp() {
@@ -72,13 +76,56 @@ class PlatformAdminIntegrationTest extends MySqlIntegrationTestBase {
     @AfterEach
     void tearDown() {
         UserContext.clear();
+        for (String jobId : createdJobIds) {
+            jdbcTemplate.update("DELETE FROM platform_job WHERE id = ?", jobId);
+        }
+        for (String companyId : createdCompanyIds) {
+            jdbcTemplate.update("DELETE FROM platform_job WHERE company_id = ?", companyId);
+            jdbcTemplate.update(
+                    "DELETE FROM kb_chunk WHERE document_id IN "
+                            + "(SELECT id FROM kb_document WHERE owner = 'PLATFORM' AND company_id = ?)",
+                    companyId);
+            jdbcTemplate.update("DELETE FROM kb_document WHERE owner = 'PLATFORM' AND company_id = ?", companyId);
+            jdbcTemplate.update("DELETE FROM platform_company_position WHERE company_id = ?", companyId);
+            jdbcTemplate.update("DELETE FROM platform_company WHERE id = ?", companyId);
+        }
+        for (String positionId : createdPositionIds) {
+            jdbcTemplate.update("DELETE FROM platform_company_position WHERE position_id = ?", positionId);
+            jdbcTemplate.update("DELETE FROM platform_position WHERE id = ?", positionId);
+        }
+        createdJobIds.clear();
+        createdCompanyIds.clear();
+        createdPositionIds.clear();
+    }
+
+    private com.jobpilot.domain.PlatformCompanyEntity trackedCompany(String name) {
+        return trackedCompany(name, "MID_TECH");
+    }
+
+    private com.jobpilot.domain.PlatformCompanyEntity trackedCompany(String name, String tier) {
+        var company = adminService.createCompany(name, tier, null, null);
+        createdCompanyIds.add(company.getId());
+        return company;
+    }
+
+    private com.jobpilot.domain.PlatformPositionEntity trackedPosition(String name) {
+        var position = adminService.createPosition(name);
+        createdPositionIds.add(position.getId());
+        return position;
+    }
+
+    private com.jobpilot.domain.PlatformJobEntity trackedJob(String companyId, String title,
+                                                            String location, String jd) {
+        var job = adminService.createJob(companyId, title, location, jd);
+        createdJobIds.add(job.getId());
+        return job;
     }
 
     // ── 目录写入口 ──────────────────────────────────────────────
 
     @Test
     void createdCompanyIsVisibleToUsersAndArchiveHidesIt() {
-        var company = adminService.createCompany("某新公司", "MID_TECH", "金融", "中厂");
+        var company = trackedCompany("某新公司", "MID_TECH");
 
         // 用户侧目录（只读、ACTIVE 过滤）能查到
         assertThat(catalogService.companies(null, null))
@@ -103,8 +150,8 @@ class PlatformAdminIntegrationTest extends MySqlIntegrationTestBase {
 
     @Test
     void positionLinkDrivesCompanyByPositionLookup() {
-        var company = adminService.createCompany("关联测试公司", "STARTUP", null, null);
-        var position = adminService.createPosition("测试岗位-" + UUID.randomUUID());
+        var company = trackedCompany("关联测试公司", "STARTUP");
+        var position = trackedPosition("测试岗位-" + UUID.randomUUID());
 
         assertThat(catalogService.companies(position.getName(), null)).isEmpty();
 
@@ -122,7 +169,7 @@ class PlatformAdminIntegrationTest extends MySqlIntegrationTestBase {
 
     @Test
     void importedInterviewExperienceBecomesRetrievableByTenantThenDisappearsOnArchive() {
-        var company = adminService.createCompany("面经测试公司", "BIG_TECH", null, null);
+        var company = trackedCompany("面经测试公司", "BIG_TECH");
 
         KbDocumentEntity doc = documentService.importDocument(
                 "面经测试公司 · 后端一面", "INTERVIEW", company.getId(), "后端",
@@ -191,7 +238,7 @@ class PlatformAdminIntegrationTest extends MySqlIntegrationTestBase {
                 .isInstanceOf(ApiException.class);
 
         // 公司已下架 → 400
-        var company = adminService.createCompany("已下架公司", "STARTUP", null, null);
+        var company = trackedCompany("已下架公司", "STARTUP");
         adminService.archiveCompany(company.getId());
         assertThatThrownBy(() -> documentService.importDocument(
                 "面经", "INTERVIEW", company.getId(), null, "备注", "正文"))
@@ -201,7 +248,7 @@ class PlatformAdminIntegrationTest extends MySqlIntegrationTestBase {
 
     @Test
     void reindexRebuildsChunksAndArchivedDocumentCannotBeRevived() {
-        var company = adminService.createCompany("重索引公司", "MID_TECH", null, null);
+        var company = trackedCompany("重索引公司", "MID_TECH");
         KbDocumentEntity doc = documentService.importDocument(
                 "重索引面经", "INTERVIEW", company.getId(), null, "备注", "## 标题\n\n正文内容若干。");
         Integer firstChunks = doc.getChunkCount();
@@ -214,5 +261,84 @@ class PlatformAdminIntegrationTest extends MySqlIntegrationTestBase {
         assertThatThrownBy(() -> documentService.reindex(doc.getId()))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("已下架");
+    }
+
+    // ── 平台职位（带 JD）────────────────────────────────────────
+
+    private static String shortId() {
+        return UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    @Test
+    void jobLifecycleCreatesEditsArchivesAndHidesFromCatalog() {
+        var company = trackedCompany("职位测试公司-" + shortId());
+        var job = trackedJob(company.getId(), "JUnit 职位-" + shortId(), "重庆",
+                "岗位职责：\n熟悉 Java 与 MySQL。");
+
+        assertThat(job.getStatus()).isEqualTo("ACTIVE");
+        assertThat(catalogService.jobs(null, null, company.getId(), 0))
+                .extracting(PlatformCatalogService.JobSummary::id).contains(job.getId());
+        assertThat(catalogService.job(job.getId()).jobDescription()).contains("MySQL");
+
+        // 部分更新：title 改、location 传空串清空、JD 覆盖
+        var updated = adminService.updateJob(job.getId(), null, "JUnit 职位改名-" + shortId(), "", "新的 JD");
+        assertThat(updated.getTitle()).startsWith("JUnit 职位改名-");
+        assertThat(updated.getLocation()).isNull();
+        assertThat(updated.getJobDescription()).isEqualTo("新的 JD");
+
+        // 下架：用户侧列表与详情都看不到；管理列表仍可见
+        adminService.archiveJob(job.getId());
+        assertThat(catalogService.jobs(null, null, company.getId(), 0)).isEmpty();
+        assertThatThrownBy(() -> catalogService.job(job.getId()))
+                .isInstanceOf(ApiException.class);
+        assertThat(adminService.listJobs(company.getId()))
+                .extracting(j -> j.getId()).contains(job.getId());
+
+        // 重新上架后恢复可见
+        adminService.activateJob(job.getId());
+        assertThat(catalogService.job(job.getId()).title()).startsWith("JUnit 职位改名-");
+    }
+
+    @Test
+    void jobCreationRejectsBadInputsAndArchivedCompany() {
+        // 公司不存在 → 404
+        assertThatThrownBy(() -> adminService.createJob("no-such-company", "标题", null, "JD"))
+                .isInstanceOf(ApiException.class);
+        // 公司已下架 → 400
+        var archived = adminService.createCompany("下架职位公司-" + shortId(), "STARTUP", null, null);
+        createdCompanyIds.add(archived.getId());
+        adminService.archiveCompany(archived.getId());
+        assertThatThrownBy(() -> adminService.createJob(archived.getId(), "标题", null, "JD"))
+                .isInstanceOf(ApiException.class).hasMessageContaining("已下架");
+
+        var active = adminService.createCompany("校验职位公司-" + shortId(), "STARTUP", null, null);
+        createdCompanyIds.add(active.getId());
+        // 职位名 / JD 缺失 → 400（IllegalArgumentException）
+        assertThatThrownBy(() -> adminService.createJob(active.getId(), "  ", null, "JD"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> adminService.createJob(active.getId(), "标题", null, "  "))
+                .isInstanceOf(IllegalArgumentException.class);
+        // JD 超过 20000 字 → 400
+        assertThatThrownBy(() -> adminService.createJob(active.getId(), "标题", null, "x".repeat(20001)))
+                .isInstanceOf(ApiException.class).hasMessageContaining("20000");
+        // 地点超长 → 400
+        assertThatThrownBy(() -> adminService.createJob(active.getId(), "标题", "x".repeat(65), "JD"))
+                .isInstanceOf(ApiException.class).hasMessageContaining("64");
+    }
+
+    @Test
+    void archivingCompanyAlsoHidesItsJobsFromCatalog() {
+        var company = trackedCompany("公司下架带职位-" + shortId());
+        var job = trackedJob(company.getId(), "JUnit 职位-" + shortId(), null, "JD 内容");
+        assertThat(catalogService.jobs(null, null, company.getId(), 0))
+                .extracting(PlatformCatalogService.JobSummary::id).contains(job.getId());
+
+        adminService.archiveCompany(company.getId());
+
+        // 公司下架 → 名下职位对用户侧「找岗位」与详情都不可见（两道门）
+        assertThat(catalogService.jobs(null, null, company.getId(), 0)).isEmpty();
+        assertThat(catalogService.jobs(null, job.getTitle(), null, 0))
+                .extracting(PlatformCatalogService.JobSummary::id).doesNotContain(job.getId());
+        assertThatThrownBy(() -> catalogService.job(job.getId())).isInstanceOf(ApiException.class);
     }
 }

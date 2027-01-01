@@ -40,7 +40,7 @@ public class MybatisPlusConfig {
      */
     private static final Set<String> TENANT_EXEMPT_TABLES = Set.of(
             "user_account", "user_credential",
-            "platform_company", "platform_position", "platform_company_position");
+            "platform_company", "platform_position", "platform_company_position", "platform_job");
 
     @Bean
     public MybatisPlusInterceptor mybatisPlusInterceptor() {

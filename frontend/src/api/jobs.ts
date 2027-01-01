@@ -20,3 +20,42 @@ export interface MatchReport {
 export function matchJob(payload: { jobTitle?: string; jobDescription: string }): Promise<MatchReport> {
   return request<MatchReport>({ url: '/job-match', method: 'post', data: payload })
 }
+
+// ── 平台职位（带 JD）：用户侧「找岗位」────────────────────────
+
+/** 列表摘要（后端不带完整 JD，只给一段单行预览） */
+export interface JobSummary {
+  id: string
+  companyId: string
+  companyName: string
+  companyTier: string
+  title: string
+  location: string | null
+  excerpt: string
+  createdAt: string | null
+}
+
+/** 职位详情（带 JD 原文，供「查看 JD」与「匹配诊断」预填） */
+export interface JobDetail {
+  id: string
+  companyId: string
+  companyName: string
+  companyTier: string
+  title: string
+  location: string | null
+  jobDescription: string
+  createdAt: string | null
+  updatedAt: string | null
+}
+
+/** 查在架职位：`q` 匹配职位名或公司名；`position` 是岗位字典名称；`companyId` 限定公司 */
+export function listJobs(
+  params: { q?: string; position?: string; companyId?: string; limit?: number } = {},
+): Promise<JobSummary[]> {
+  return request<JobSummary[]>({ url: '/jobs', method: 'get', params })
+}
+
+/** 职位详情；已下架或不存在返回 404 */
+export function getJob(id: string): Promise<JobDetail> {
+  return request<JobDetail>({ url: `/jobs/${id}`, method: 'get' })
+}

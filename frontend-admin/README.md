@@ -1,6 +1,6 @@
 # JobPilot 管理后台（frontend-admin）
 
-平台内容维护端（公司 / 岗位 / 平台面经）。与用户端 `frontend/` **分开的独立 SPA**：
+平台内容维护端（公司 / 岗位字典 / 平台职位 / 平台面经）。与用户端 `frontend/` **分开的独立 SPA**：
 不同的入口、不同的端口、**不同的登录态**——管理令牌与用户令牌是两条认证轴（设计草案 §1#5），
 后端分别用 `jobpilot.admin.jwt-secret` 与 `jobpilot.security.jwt-secret` 验签，互不认账。
 
@@ -37,17 +37,17 @@ src/
 ├── api/admin.ts           管理端接口封装
 ├── style.css              视觉系统（与用户端 frontend/src/style.css 同一套 token 与原子类，改一处记得同步另一处）
 ├── layouts/AdminLayout.vue 管理外壳（白色顶栏 + 左侧栏；≤900px 侧栏换成抽屉）
-├── components/AdminNav.vue 侧栏导航（公司与岗位 / 平台面经 + 退出登录）
+├── components/AdminNav.vue 侧栏导航（公司与岗位 / 平台职位 / 平台面经 + 退出登录）
 ├── composables/useMediaQuery.ts 窄屏结构切换（≤720px 表格换成卡片）
 └── views/
     ├── AdminLoginView.vue 管理员登录
-    ├── CompaniesView.vue  公司与岗位（增改、上下架）
+    ├── CompaniesView.vue  公司与岗位（公司增改与上下架、岗位字典新增、公司×岗位关联编辑）
+    ├── JobsView.vue       平台职位（带 JD 的职位增改与上下架）
     └── DocumentsView.vue  平台面经（导入 / 重建索引 / 下架）
 ```
 
 ## 现状与边界
 
-已可用：管理登录、公司增改与上下架、面经**同步导入**（切分 → 嵌入 → 索引）、重建索引、一键下架。
+已可用：管理登录、公司增改与上下架、岗位字典新增、公司×岗位关联编辑、平台职位（带 JD）增改与上下架、面经**同步导入**（切分 → 嵌入 → 索引）、重建索引、一键下架。
 
-未做（后端接口已具备或属后续）：公司×岗位的可视化关联编辑、多管理员与操作留痕、
-管理员登出的服务端撤销（当前仅清本地令牌，依赖短有效期）。
+未做（属后续）：多管理员与操作留痕、管理员登出的服务端撤销（当前仅清本地令牌，依赖短有效期）。

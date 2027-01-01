@@ -3,6 +3,7 @@ package com.jobpilot.controller;
 import com.jobpilot.common.ApiResponse;
 import com.jobpilot.domain.KbDocumentEntity;
 import com.jobpilot.domain.PlatformCompanyEntity;
+import com.jobpilot.domain.PlatformJobEntity;
 import com.jobpilot.domain.PlatformPositionEntity;
 import com.jobpilot.platform.PlatformAdminService;
 import com.jobpilot.platform.PlatformCatalogService;
@@ -155,6 +156,71 @@ public class AdminPlatformController {
     public ApiResponse<Void> detachPosition(@PathVariable String id, @PathVariable String positionId) {
         adminService.detachPosition(id, positionId);
         return ApiResponse.ok(null);
+    }
+
+    // ── 平台职位（带 JD）──────────────────────────────────────
+
+    public record JobView(String id, String companyId, String companyName, String title, String location,
+                          String jobDescription, String status, LocalDateTime createdAt,
+                          LocalDateTime updatedAt) {
+
+        static JobView from(PlatformJobEntity j, String companyName) {
+            return new JobView(j.getId(), j.getCompanyId(), companyName, j.getTitle(), j.getLocation(),
+                    j.getJobDescription(), j.getStatus(), j.getCreatedAt(), j.getUpdatedAt());
+        }
+    }
+
+    /** 职位列表，**含已下架**；可按公司过滤 */
+    @GetMapping("/jobs")
+    public ApiResponse<List<JobView>> jobs(@RequestParam(required = false) String companyId) {
+        java.util.Map<String, String> names = new java.util.HashMap<>();
+        for (PlatformCompanyEntity c : adminService.listCompanies()) {
+            names.put(c.getId(), c.getName());
+        }
+        return ApiResponse.ok(adminService.listJobs(companyId).stream()
+                .map(j -> JobView.from(j, names.getOrDefault(j.getCompanyId(), "")))
+                .toList());
+    }
+
+    public record JobRequest(@NotBlank String companyId, @NotBlank String title, String location,
+                             @NotBlank String jobDescription) {
+    }
+
+    /** 部分更新：字段可空，只覆盖传了的；{@code location} 传空串表示清空 */
+    public record JobUpdateRequest(String companyId, String title, String location, String jobDescription) {
+    }
+
+    @PostMapping("/jobs")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ApiResponse<JobView> createJob(@RequestBody @Validated JobRequest request) {
+        return ApiResponse.ok(jobView(adminService.createJob(
+                request.companyId(), request.title(), request.location(), request.jobDescription())));
+    }
+
+    @PutMapping("/jobs/{id}")
+    public ApiResponse<JobView> updateJob(@PathVariable String id, @RequestBody JobUpdateRequest request) {
+        return ApiResponse.ok(jobView(adminService.updateJob(
+                id, request.companyId(), request.title(), request.location(), request.jobDescription())));
+    }
+
+    /** 下架职位：用户侧「找岗位」与详情立刻不可见 */
+    @PostMapping("/jobs/{id}/archive")
+    public ApiResponse<Void> archiveJob(@PathVariable String id) {
+        adminService.archiveJob(id);
+        return ApiResponse.ok(null);
+    }
+
+    @PostMapping("/jobs/{id}/activate")
+    public ApiResponse<JobView> activateJob(@PathVariable String id) {
+        return ApiResponse.ok(jobView(adminService.activateJob(id)));
+    }
+
+    private JobView jobView(PlatformJobEntity job) {
+        String companyName = adminService.listCompanies().stream()
+                .filter(c -> c.getId().equals(job.getCompanyId()))
+                .map(PlatformCompanyEntity::getName)
+                .findFirst().orElse("");
+        return JobView.from(job, companyName);
     }
 
     // ── 平台面经（文档）────────────────────────────────────────

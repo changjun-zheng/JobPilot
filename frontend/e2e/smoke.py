@@ -136,16 +136,40 @@ with sync_playwright() as p:
         raise AssertionError(f"匹配结果不符合预期：hit={hit_tates} miss={miss_tags}")
     page.screenshot(path=str(OUT / "03-match-result.png"), full_page=True)
 
-    # 找岗位：公司目录能加载（有数据时给出卡片数与「匹配诊断」入口）
+    # 找岗位：平台职位列表（带 JD）
     page.goto(BASE + "/jobs", wait_until="networkidle")
-    page.wait_for_timeout(600)
-    report["jobs_company_cards"] = page.locator(".job-card").count()
-    if report["jobs_company_cards"] > 0:
-        page.locator(".job-card .link-btn", has_text="匹配诊断").first.click()
-        page.wait_for_url("**/match**", timeout=10000)
-        report["jobs_to_match_navigated"] = True
-    else:
-        report["jobs_to_match_navigated"] = False
+    page.wait_for_selector(".job-card", timeout=10000)
+    page.wait_for_timeout(300)
+    report["jobs_job_cards"] = page.locator(".job-card").count()
+    report["jobs_count_text"] = page.locator(".result-count").inner_text().strip()
+    if report["jobs_job_cards"] < 1:
+        raise AssertionError("找岗位没有加载到任何在架职位")
+    # 优先挑种子职位「Java 后端开发」验证 JD 与匹配预填（库里可能还有测试留下的短 JD 职位）
+    card = page.locator(".job-card", has_text="Java 后端开发")
+    if card.count() == 0:
+        card = page.locator(".job-card")
+    card = card.first
+    # 查看 JD 弹窗（列表只给摘要，点开时取详情带原文）
+    card.locator(".link-btn", has_text="查看 JD").click()
+    page.wait_for_selector(".jd-dialog .jd-text", timeout=10000)
+    report["jobs_jd_dialog_title"] = page.locator(".jd-dialog .el-dialog__title").inner_text().strip()
+    report["jobs_jd_length"] = len(page.locator(".jd-dialog .jd-text").inner_text().strip())
+    if report["jobs_jd_length"] < 10:
+        raise AssertionError("查看 JD 弹窗没加载到 JD 原文")
+    page.screenshot(path=str(OUT / "03-jobs-jd.png"))
+    page.locator(".jd-dialog").get_by_role("button", name="关闭", exact=True).click()
+    page.wait_for_timeout(400)
+    # 匹配诊断：带 ?job=<id> 跳转，匹配页预填公司、岗位名与 JD
+    card.locator(".link-btn", has_text="匹配诊断").click()
+    page.wait_for_url("**/match?job=*", timeout=10000)
+    page.wait_for_timeout(1200)
+    report["match_prefilled_jd_length"] = len(page.locator("textarea").input_value())
+    report["match_prefilled_source"] = page.locator(".strip", has_text="已从平台职位").count()
+    if report["match_prefilled_jd_length"] < 10 or report["match_prefilled_source"] != 1:
+        raise AssertionError(
+            f"从找岗位跳转匹配页未预填 JD：{report['match_prefilled_jd_length']} / {report['match_prefilled_source']}"
+        )
+    page.screenshot(path=str(OUT / "03-jobs-match-prefilled.png"), full_page=True)
 
     # 投递看板：通过弹窗真实新增一条投递，验证表单与统计联动
     page.goto(BASE + "/applications", wait_until="networkidle")
@@ -199,6 +223,32 @@ with sync_playwright() as p:
     )
     mobile_login.screenshot(path=str(OUT / "01-login-mobile.png"))
     mobile_login.close()
+
+    # 注销账号（放在最后一步，不可逆）：确认语 + 当前密码 → 回登录页，旧账号无法再登录
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(BASE + "/account", wait_until="networkidle")
+    page.wait_for_timeout(500)
+    page.get_by_role("button", name="注销账号").click()
+    del_dialog = page.locator(".el-dialog:visible")
+    del_dialog.locator("input[placeholder='注销账号']").fill("注销账号")
+    del_dialog.locator("input[type=password]").fill(password)
+    page.screenshot(path=str(OUT / "03-account-delete-dialog.png"))
+    del_dialog.get_by_role("button", name="确认注销").click()
+    page.wait_for_url("**/login", timeout=10000)
+    report["account_deleted"] = True
+    report["account_deleted_redirect_login"] = "/login" in page.url
+    # 旧账号不能再登录（这一步的 400 是预期内的，不计入冒烟失败的 console_errors）
+    errors_before_relogin = len(report["console_errors"])
+    page.get_by_role("tab", name="登录").click()
+    page.locator("input[placeholder='you@example.com']:visible").fill(email)
+    page.locator("input[placeholder='请输入密码']:visible").fill(password)
+    page.get_by_role("button", name="登录", exact=True).click()
+    page.wait_for_timeout(1500)
+    report["deleted_account_login_blocked"] = "/login" in page.url
+    report["console_errors_on_expected_failed_login"] = report["console_errors"][errors_before_relogin:]
+    del report["console_errors"][errors_before_relogin:]
+    if not report["deleted_account_login_blocked"]:
+        raise AssertionError("注销后的账号仍然能登录")
     browser.close()
 
 print(json.dumps(report, ensure_ascii=False, indent=2))

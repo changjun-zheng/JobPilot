@@ -39,3 +39,22 @@ export function getPrivacyNotice(): Promise<PrivacyNotice> {
 export function logout(): Promise<void> {
   return request<void>({ url: '/auth/logout', method: 'post' })
 }
+
+/** 注销结果：总删除行数 + 每张表删了多少 */
+export interface DeleteAccountResult {
+  userId: string
+  totalRows: number
+  deletedByTable: Record<string, number>
+}
+
+/**
+ * 注销当前账号（不可逆）：删除账号与全部个人数据，并作废当前令牌。
+ * 后端要求确认语逐字为「注销账号」且当前密码正确（两道确认都在服务端做）。
+ */
+export function deleteAccount(confirm: string, password: string): Promise<DeleteAccountResult> {
+  return request<DeleteAccountResult>({
+    url: '/account/delete',
+    method: 'post',
+    data: { confirm, password },
+  })
+}

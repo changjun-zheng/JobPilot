@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { DocumentChecked, OfficeBuilding, SwitchButton } from '@element-plus/icons-vue'
+import { Briefcase, DocumentChecked, OfficeBuilding, SwitchButton } from '@element-plus/icons-vue'
 import { useAdminAuthStore } from '@/stores/auth'
 
 /** 父级（移动端抽屉）用来在跳转后关闭自己 */
@@ -13,6 +13,7 @@ const auth = useAdminAuthStore()
 
 const items = [
   { to: '/companies', label: '公司与岗位', icon: OfficeBuilding },
+  { to: '/jobs', label: '平台职位', icon: Briefcase },
   { to: '/documents', label: '平台面经', icon: DocumentChecked },
 ]
 

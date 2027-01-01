@@ -74,6 +74,54 @@ export function detachPosition(companyId: string, positionId: string): Promise<v
   })
 }
 
+// ── 平台职位（带 JD）────────────────────────────────────────
+
+export interface AdminJob {
+  id: string
+  companyId: string
+  companyName: string
+  title: string
+  location: string | null
+  jobDescription: string
+  status: 'ACTIVE' | 'ARCHIVED'
+  createdAt: string | null
+  updatedAt: string | null
+}
+
+/** 职位列表，**含已下架**；可按公司过滤 */
+export function listJobs(companyId?: string): Promise<AdminJob[]> {
+  return request({
+    url: '/admin/platform/jobs',
+    method: 'get',
+    params: companyId ? { companyId } : {},
+  })
+}
+
+export function createJob(data: {
+  companyId: string
+  title: string
+  location?: string
+  jobDescription: string
+}): Promise<AdminJob> {
+  return request({ url: '/admin/platform/jobs', method: 'post', data })
+}
+
+/** 部分更新：只传要改的字段；location 传空串表示清空 */
+export function updateJob(
+  id: string,
+  data: { companyId?: string; title?: string; location?: string; jobDescription?: string },
+): Promise<AdminJob> {
+  return request({ url: `/admin/platform/jobs/${id}`, method: 'put', data })
+}
+
+export function archiveJob(id: string): Promise<void> {
+  return request({ url: `/admin/platform/jobs/${id}/archive`, method: 'post' })
+}
+
+export function activateJob(id: string): Promise<AdminJob> {
+  return request({ url: `/admin/platform/jobs/${id}/activate`, method: 'post' })
+}
+
 // ── 平台面经（文档）────────────────────────────────────────
 
 export interface AdminDocument {

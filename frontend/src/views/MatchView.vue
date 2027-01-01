@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { listCompanies, type PlatformCompany } from '@/api/catalog'
-import { matchJob, type MatchReport } from '@/api/jobs'
+import { getJob, matchJob, type MatchReport } from '@/api/jobs'
 import { getProfile, type JobProfile } from '@/api/profile'
 
 const route = useRoute()
@@ -20,6 +20,8 @@ const profile = ref<JobProfile>()
 const form = reactive({ companyId: '', position: '', jobDescription: '' })
 const matching = ref(false)
 const report = ref<MatchReport | null>(null)
+/** 非空表示本次表单是从「找岗位」的某个平台职位带入的（?job=<id>） */
+const jobSource = ref('')
 
 /** 画像是否有任何可比对的内容：四个文本字段至少填一个（与后端 hasUsableProfile 同一判据） */
 const profileMissing = computed(() => {
@@ -47,6 +49,22 @@ onMounted(async () => {
   }
   const title = typeof route.query.title === 'string' ? route.query.title : ''
   if (title) form.position = title
+
+  // 从「找岗位」点「匹配诊断」带过来的职位：取详情预填公司、岗位名与 JD
+  const jobId = typeof route.query.job === 'string' ? route.query.job : ''
+  if (jobId) {
+    try {
+      const job = await getJob(jobId)
+      if (!form.companyId && companies.value.some((c) => c.id === job.companyId)) {
+        form.companyId = job.companyId
+      }
+      if (!form.position) form.position = job.title
+      if (!form.jobDescription) form.jobDescription = job.jobDescription
+      jobSource.value = `${job.companyName} · ${job.title}`
+    } catch {
+      /* 职位已下架等由拦截器提示；保留手动填写 */
+    }
+  }
 })
 
 async function runMatch() {
@@ -84,6 +102,10 @@ async function runMatch() {
     <div v-if="profileMissing" class="strip">
       你还没有填写求职画像，匹配诊断需要它才能比对。
       <router-link class="inline-link" :to="{ name: 'profile' }">去填写求职画像</router-link>
+    </div>
+
+    <div v-if="jobSource" class="strip">
+      已从平台职位「{{ jobSource }}」带入公司、岗位名与 JD，可直接开始匹配。
     </div>
 
     <div class="match-layout">

@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getUsageSummary, type UsageSummary } from '@/api/usage'
 import { exportMyData } from '@/api/export'
 import { getQuota, type QuotaStatus } from '@/api/quota'
 import { getPlan, redeemCode, type PlanView } from '@/api/billing'
+import { deleteAccount } from '@/api/auth'
+import { useAuthStore } from '@/stores/auth'
+
+const router = useRouter()
+const auth = useAuthStore()
 
 const summary = ref<UsageSummary>()
 const quota = ref<QuotaStatus>()
@@ -14,6 +20,12 @@ const redeeming = ref(false)
 const loading = ref(false)
 const exporting = ref(false)
 const range = ref<[string, string] | null>(null)
+
+// 注销账号：两步确认（输入确认语 + 当前密码），均由服务端复核
+const deleteVisible = ref(false)
+const deleteConfirm = ref('')
+const deletePassword = ref('')
+const deleting = ref(false)
 
 const DIM_LABEL: Record<string, string> = {
   EMBEDDING: 'Embedding 调用',
@@ -109,6 +121,35 @@ async function exportData() {
 }
 
 onMounted(load)
+
+function openDelete() {
+  deleteConfirm.value = ''
+  deletePassword.value = ''
+  deleteVisible.value = true
+}
+
+async function submitDelete() {
+  if (deleteConfirm.value.trim() !== '注销账号') {
+    ElMessage.warning('请输入「注销账号」四个字确认')
+    return
+  }
+  if (!deletePassword.value) {
+    ElMessage.warning('请输入当前密码')
+    return
+  }
+  deleting.value = true
+  try {
+    const result = await deleteAccount(deleteConfirm.value.trim(), deletePassword.value)
+    deleteVisible.value = false
+    ElMessage.success(`账号已注销，共清除 ${result.totalRows} 条数据`)
+    auth.clear()
+    await router.push({ name: 'login' })
+  } catch {
+    /* 密码错误 / 确认语不匹配由拦截器提示 */
+  } finally {
+    deleting.value = false
+  }
+}
 </script>
 
 <template>
@@ -264,12 +305,35 @@ onMounted(load)
         <div class="data-row">
           <div class="data-copy">
             <strong>注销账号</strong>
-            <span>功能待实现；完成后将删除账号及全部个人数据。</span>
+            <span>永久删除账号及全部个人数据（投递、记忆、会话、知识库、画像、面试与用量），不可恢复。</span>
           </div>
-          <el-button disabled type="danger" plain>注销账号</el-button>
+          <el-button type="danger" plain @click="openDelete">注销账号</el-button>
         </div>
       </div>
     </section>
+
+    <el-dialog v-model="deleteVisible" title="注销账号" width="440px">
+      <p class="danger-note">
+        此操作不可恢复：将删除你的账号、登录凭证、投递记录、长期记忆、会话消息、知识库文档、面试记录、求职画像、套餐与用量记录。
+      </p>
+      <el-form label-position="top" @submit.prevent="submitDelete">
+        <el-form-item label="请输入「注销账号」确认" required>
+          <el-input v-model="deleteConfirm" placeholder="注销账号" />
+        </el-form-item>
+        <el-form-item label="当前密码" required>
+          <el-input
+            v-model="deletePassword"
+            type="password"
+            show-password
+            placeholder="输入登录密码复核身份"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="deleteVisible = false">取消</el-button>
+        <el-button type="danger" :loading="deleting" @click="submitDelete">确认注销</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -462,5 +526,14 @@ onMounted(load)
     flex-direction: column;
     align-items: flex-start;
   }
+}
+.danger-note {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm, 8px);
+  background: color-mix(in srgb, var(--danger, #dc2626) 8%, transparent);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.7;
 }
 </style>

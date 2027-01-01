@@ -93,8 +93,23 @@ public class AccountService {
         return jwtService.issue(account.getId());
     }
 
-    /** 邮箱大小写不敏感：唯一键建在原始字符串上，规范化必须在写入与查询两侧保持一致 */
-    private String normalizeEmail(String email) {
+    /**
+     * 校验「当前用户」的登录密码（注销账号这类不可逆操作前的二次确认）。
+     * <p>
+     * 凭证缺失按不匹配处理；同样走 {@link PasswordHasher#matchesAlwaysHashing} 无条件做一次哈希比对，
+     * 不让耗时差暴露「这个账号有没有凭证」。
+     */
+    public boolean verifyPassword(String userId, String rawPassword) {
+        if (userId == null || userId.isBlank() || rawPassword == null || rawPassword.isEmpty()) {
+            return false;
+        }
+        UserCredentialEntity credential = credentialMapper.selectOne(new QueryWrapper<UserCredentialEntity>()
+                .eq("user_id", userId)
+                .eq("provider", PROVIDER_EMAIL));
+        return passwordHasher.matchesAlwaysHashing(rawPassword, credential == null ? null : credential.getSecretHash());
+    }
+
+    /** 邮箱大小写不敏感：唯一键建在原始字符串上，规范化必须在写入与查询两侧保持一致 */    private String normalizeEmail(String email) {
         if (email == null || email.isBlank()) {
             throw new ApiException(ErrorCode.BAD_REQUEST, "邮箱不能为空");
         }
