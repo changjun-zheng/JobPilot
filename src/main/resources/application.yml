@@ -91,6 +91,15 @@ jobpilot:
     # （ARCHITECTURE §5.5）。同一个环境变量还驱动 spring.ai.model.chat/embedding（见文件顶部），
     # 由 AiProviderConsistencyCheck 在启动时断言三者一致——防两个旋钮被人改歪。
     provider-path: ${JOBPILOT_AGENT_PROVIDER_PATH:ollama}
+    # I-6 P0-b Context Engineering：分层装配与 token 预算裁剪
+    context:
+      max-input-tokens: 6000
+      max-recent-messages: 24
+      summarize-enabled: true
+      summarize-trigger-messages: 16
+      summarize-keep-recent: 8
+      max-related-memories: 6
+      max-profile-memories: 5
   interview:
     # 面试模拟官（BRD US-3）：阶段弧线为 基础 → 项目深挖 → 压力，故 questions-per-round 必须正好 3 个
     questions-per-round: [3, 2, 2]

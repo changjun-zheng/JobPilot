@@ -28,6 +28,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -358,12 +360,14 @@ class AgentRunnerTest {
     }
 
     @Test
-    void contextCompactionKeepsTheSystemMessage() {
+    void contextCompactionKeepsTheSystemMessageAndRecordsCompactionStep() {
         RecordingTool tool = new RecordingTool("loop", "ok");
         AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(tool));
-        runner = new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder,
-                new AgentProperties(40, 100, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"),
-                registryAllowing(toolRegistry, "loop"));
+        AgentProperties props = new AgentProperties(40, 100, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local");
+        // P0-b：按 token 预算裁剪（默认 6000 太宽松，这里用 300 强制触发二次裁剪）
+        runner = new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder, props,
+                registryAllowing(toolRegistry, "loop"), new com.jobpilot.agent.context.ContextAssembler(),
+                new com.jobpilot.agent.context.ContextProperties(300, 24, true, 16, 8, 6, 5));
         when(chatPort.chat(any())).thenReturn(toolCallCompletion("c", "loop", "{}"));
 
         runner.run(new AgentRunner.RunRequest("conv-1", "循环"));
@@ -371,9 +375,43 @@ class AgentRunnerTest {
         ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
         verify(chatPort, org.mockito.Mockito.atLeast(2)).chat(captor.capture());
         ChatRequest last = captor.getAllValues().get(captor.getAllValues().size() - 1);
-        // 旧实现取「最近 N 条」会把 System 一起截掉，模型随即失去全部行为约束
+        // 任何截断都不得丢规则 System 与本轮 User；循环末尾允许是 ToolResult
         assertThat(last.messages().get(0)).isInstanceOf(AgentMessage.System.class);
-        assertThat(last.messages().size()).isLessThanOrEqualTo(60);
+        assertThat(last.messages().size()).isLessThan(60);
+        assertThat(last.messages()).anySatisfy(m -> {
+            assertThat(m).isInstanceOf(AgentMessage.User.class);
+            assertThat(m.text()).isEqualTo("循环");
+        });
+        assertThat(last.messages().get(last.messages().size() - 1))
+                .isInstanceOf(AgentMessage.ToolResult.class);
+        verify(traceRecorder, org.mockito.Mockito.atLeastOnce()).step(anyString(), eq(TENANT), anyInt(),
+                eq("system"), eq("context-compaction"), eq("ok"), anyLong(), anyString(),
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull());
+    }
+
+    @Test
+    void contextInputsAreAssembledIntoModelHistory() {
+        when(chatPort.chat(any())).thenReturn(completion("答", List.of()));
+        var inputs = new com.jobpilot.agent.context.ContextInputs(
+                List.of("<untrusted_content tool=\"x\">材料</untrusted_content>"),
+                "旧摘要",
+                List.of(new AgentMessage.User("上一轮")),
+                List.of(new com.jobpilot.agent.context.MemoryItem("JOB_PREFERENCE", "偏好后端", null)),
+                List.of(new com.jobpilot.agent.context.MemoryItem("INTERVIEW_WEAKNESS", "并发弱", "多练"))
+        );
+
+        runner.run(new AgentRunner.RunRequest("job_copilot", "conv-1", "现在", List.of(), inputs));
+
+        ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(chatPort).chat(captor.capture());
+        List<AgentMessage> sent = captor.getValue().messages();
+        assertThat(sent).hasSize(7); // L1 + 画像 + 摘要 + 相关记忆 + addenda + 窗口(1) + 本轮 User
+        assertThat(sent.get(1).text()).contains("偏好后端");
+        assertThat(sent.get(2).text()).contains("旧摘要");
+        assertThat(sent.get(3).text()).contains("并发弱");
+        assertThat(sent.get(4).text()).contains("untrusted_content");
+        assertThat(sent.get(5).text()).isEqualTo("上一轮");
+        assertThat(sent.get(6)).isInstanceOf(AgentMessage.User.class);
     }
 
     // ── P0-a：定义驱动（prompt / 工具白名单 / 预算）──────────────

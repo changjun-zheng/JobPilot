@@ -1,5 +1,7 @@
 package com.jobpilot.agent;
 
+import com.jobpilot.agent.context.ContextProperties;
+import com.jobpilot.agent.context.ConversationSummarizer;
 import com.jobpilot.agent.definition.AgentDefinition;
 import com.jobpilot.agent.definition.AgentRegistry;
 import com.jobpilot.agent.definition.AgentRouter;
@@ -40,7 +42,10 @@ class AgentChatServiceTest {
 
     private AgentRunner agentRunner;
     private ConversationService conversationService;
+    private ConversationSummarizer summarizer;
     private AgentChatService service;
+    private final ContextProperties contextProperties =
+            new ContextProperties(6000, 24, true, 16, 8, 6, 5);
 
     private static final String TENANT = "tenant-a";
     private static final String CONV = "conv-1";
@@ -49,11 +54,13 @@ class AgentChatServiceTest {
     void setUp() {
         agentRunner = mock(AgentRunner.class);
         conversationService = mock(ConversationService.class);
+        summarizer = mock(ConversationSummarizer.class);
         AgentRegistry registry = new AgentRegistry(List.of(
                 new AgentDefinition("job_copilot", "求职助手", "默认", "prompt", java.util.Set.of(), true, null, null),
                 new AgentDefinition("memory_curator", "记忆整理", "整理", "prompt", java.util.Set.of(), false, 3, 3)
         ), new AgentToolRegistry(List.of()));
-        service = new AgentChatService(agentRunner, conversationService, new AgentRouter(registry));
+        service = new AgentChatService(agentRunner, conversationService,
+                new AgentRouter(registry), contextProperties, summarizer);
         UserContext.set(TENANT);
     }
 
@@ -65,24 +72,26 @@ class AgentChatServiceTest {
     @Test
     void firstTurnCreatesConversationAndPersistsBothMessages() {
         when(conversationService.create(TENANT, "你好", "job_copilot")).thenReturn(conversation(CONV));
-        when(conversationService.loadRecentMessages(eq(CONV), anyInt())).thenReturn(List.of());
+        when(conversationService.loadWindowAfter(eq(CONV), eq(0), anyInt())).thenReturn(List.of());
         when(agentRunner.run(any())).thenReturn(result(FinishReason.STOP, "你好，我在"));
 
         service.chat(null, "你好");
 
-        InOrder order = inOrder(conversationService, agentRunner);
+        InOrder order = inOrder(conversationService, agentRunner, summarizer);
         order.verify(conversationService).create(TENANT, "你好", "job_copilot");
+        order.verify(conversationService).loadWindowAfter(CONV, 0, 24);
         order.verify(conversationService).appendUserMessage(TENANT, CONV, "你好");
         order.verify(agentRunner).run(any());
         order.verify(conversationService).appendAssistantMessage(
                 eq(TENANT), eq(CONV), eq("你好，我在"), any(), any());
+        order.verify(summarizer).maybeSummarize(eq(TENANT), eq(CONV), anyString());
     }
 
     @Test
     void firstTurnExplicitAgentBindsConversationToIt() {
         when(conversationService.create(TENANT, "整理记忆", "memory_curator"))
                 .thenReturn(conversation(CONV));
-        when(conversationService.loadRecentMessages(eq(CONV), anyInt())).thenReturn(List.of());
+        when(conversationService.loadWindowAfter(eq(CONV), eq(0), anyInt())).thenReturn(List.of());
         when(agentRunner.run(any())).thenReturn(result(FinishReason.STOP, "已整理"));
 
         service.chat(null, "memory_curator", "整理记忆");
@@ -95,7 +104,7 @@ class AgentChatServiceTest {
     @Test
     void existingConversationIdUsesGetNotCreate() {
         when(conversationService.get(CONV)).thenReturn(conversation(CONV));
-        when(conversationService.loadRecentMessages(eq(CONV), anyInt())).thenReturn(List.of());
+        when(conversationService.loadWindowAfter(eq(CONV), eq(0), anyInt())).thenReturn(List.of());
         when(agentRunner.run(any())).thenReturn(result(FinishReason.STOP, "答"));
 
         service.chat(CONV, "追问");
@@ -125,7 +134,7 @@ class AgentChatServiceTest {
         ConversationEntity bound = conversation(CONV);
         bound.setAgentId("memory_curator");
         when(conversationService.get(CONV)).thenReturn(bound);
-        when(conversationService.loadRecentMessages(eq(CONV), anyInt())).thenReturn(List.of());
+        when(conversationService.loadWindowAfter(eq(CONV), eq(0), anyInt())).thenReturn(List.of());
         when(agentRunner.run(any())).thenReturn(result(FinishReason.STOP, "好"));
 
         service.chat(CONV, "memory_curator", "继续");
@@ -138,7 +147,7 @@ class AgentChatServiceTest {
     @Test
     void errorFinishReasonDoesNotPersistAnAssistantMessage() {
         when(conversationService.create(TENANT, "问题", "job_copilot")).thenReturn(conversation(CONV));
-        when(conversationService.loadRecentMessages(eq(CONV), anyInt())).thenReturn(List.of());
+        when(conversationService.loadWindowAfter(eq(CONV), eq(0), anyInt())).thenReturn(List.of());
         when(agentRunner.run(any())).thenReturn(result(FinishReason.ERROR, "模型调用失败，请稍后重试。"));
 
         service.chat(null, "问题");
@@ -151,7 +160,7 @@ class AgentChatServiceTest {
     @Test
     void priorMessagesAreMappedToProtocolAndPassedToRunner() {
         when(conversationService.create(TENANT, "现在", "job_copilot")).thenReturn(conversation(CONV));
-        when(conversationService.loadRecentMessages(eq(CONV), anyInt())).thenReturn(List.of(
+        when(conversationService.loadWindowAfter(eq(CONV), eq(0), anyInt())).thenReturn(List.of(
                 storedMessage("USER", "上一轮的问题"),
                 storedMessage("ASSISTANT", "上一轮的回答")));
         when(agentRunner.run(any())).thenReturn(result(FinishReason.STOP, "答"));
@@ -160,12 +169,40 @@ class AgentChatServiceTest {
 
         ArgumentCaptor<AgentRunner.RunRequest> captor = ArgumentCaptor.forClass(AgentRunner.RunRequest.class);
         verify(agentRunner).run(captor.capture());
-        List<AgentMessage> prior = captor.getValue().priorMessages();
+        List<AgentMessage> prior = captor.getValue().context().priorMessages();
         assertThat(prior).hasSize(2);
         assertThat(prior.get(0)).isInstanceOf(AgentMessage.User.class);
         assertThat(prior.get(1)).isInstanceOf(AgentMessage.Assistant.class);
         assertThat(prior.get(0).text()).isEqualTo("上一轮的问题");
         assertThat(captor.getValue().conversationId()).isEqualTo(CONV);
+    }
+
+    @Test
+    void orchestrationLoadsWindowAfterSummarizedCountAndCarriesSummary() {
+        ConversationEntity conversation = conversation(CONV);
+        conversation.setSummary("用户目标是找后端实习");
+        conversation.setSummarizedCount(4);
+        when(conversationService.get(CONV)).thenReturn(conversation);
+        when(conversationService.loadWindowAfter(CONV, 4, 24)).thenReturn(List.of());
+        when(agentRunner.run(any())).thenReturn(result(FinishReason.STOP, "答"));
+
+        service.chat(CONV, "继续");
+
+        ArgumentCaptor<AgentRunner.RunRequest> captor = ArgumentCaptor.forClass(AgentRunner.RunRequest.class);
+        verify(agentRunner).run(captor.capture());
+        assertThat(captor.getValue().context().conversationSummary()).isEqualTo("用户目标是找后端实习");
+        verify(conversationService).loadWindowAfter(CONV, 4, 24);
+    }
+
+    @Test
+    void errorRunSkipsSummarizer() {
+        when(conversationService.create(TENANT, "问题", "job_copilot")).thenReturn(conversation(CONV));
+        when(conversationService.loadWindowAfter(eq(CONV), eq(0), anyInt())).thenReturn(List.of());
+        when(agentRunner.run(any())).thenReturn(result(FinishReason.ERROR, "模型调用失败，请稍后重试。"));
+
+        service.chat(null, "问题");
+
+        verify(summarizer, never()).maybeSummarize(anyString(), anyString(), anyString());
     }
 
     // ── helpers ───────────────────────────────────────────────

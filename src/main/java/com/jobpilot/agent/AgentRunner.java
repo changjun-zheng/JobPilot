@@ -1,6 +1,9 @@
 package com.jobpilot.agent;
 
+import com.jobpilot.agent.context.AssembledContext;
+import com.jobpilot.agent.context.ContextAssembler;
 import com.jobpilot.agent.context.ContextInputs;
+import com.jobpilot.agent.context.ContextProperties;
 import com.jobpilot.agent.definition.AgentDefinition;
 import com.jobpilot.agent.definition.AgentRegistry;
 import com.jobpilot.agent.guard.GuardrailEvent;
@@ -9,6 +12,7 @@ import com.jobpilot.config.AgentProperties;
 import com.jobpilot.security.UserContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 import org.springframework.stereotype.Service;
 
@@ -64,22 +68,40 @@ public class AgentRunner {
     private final UsageRecorder usageRecorder;
     private final AgentProperties props;
     private final AgentRegistry agentRegistry;
+    private final ContextAssembler contextAssembler;
+    private final ContextProperties contextProperties;
     private final ExecutorService llmExecutor;
 
+    @Autowired
     public AgentRunner(ChatPort chatPort,
                        AgentToolRegistry toolRegistry,
                        AgentTraceRecorder traceRecorder,
                        UsageRecorder usageRecorder,
                        AgentProperties props,
-                       AgentRegistry agentRegistry) {
+                       AgentRegistry agentRegistry,
+                       ContextAssembler contextAssembler,
+                       ContextProperties contextProperties) {
         this.chatPort = chatPort;
         this.toolRegistry = toolRegistry;
         this.traceRecorder = traceRecorder;
         this.usageRecorder = usageRecorder;
         this.props = props;
         this.agentRegistry = agentRegistry;
+        this.contextAssembler = contextAssembler;
+        this.contextProperties = contextProperties;
         this.llmExecutor = Executors.newCachedThreadPool(
                 new CustomizableThreadFactory("agent-llm-"));
+    }
+
+    /** 旧构造器（测试/兼容）：使用真实装配器与默认 ContextProperties */
+    public AgentRunner(ChatPort chatPort,
+                       AgentToolRegistry toolRegistry,
+                       AgentTraceRecorder traceRecorder,
+                       UsageRecorder usageRecorder,
+                       AgentProperties props,
+                       AgentRegistry agentRegistry) {
+        this(chatPort, toolRegistry, traceRecorder, usageRecorder, props, agentRegistry,
+                new ContextAssembler(), new ContextProperties(6000, 24, true, 16, 8, 6, 5));
     }
 
     /**
@@ -174,12 +196,16 @@ public class AgentRunner {
         int maxIterations = def.maxIterations() == null ? props.maxIterations() : def.maxIterations();
         int maxToolCalls = def.maxToolCalls() == null ? props.maxToolCallsPerRun() : def.maxToolCalls();
 
-        // 历史 = System + 跨 run 回填的历史 + 本轮用户输入。
-        // System 恒在首位：它是行为约束，任何截断都不得丢
-        List<AgentMessage> history = new ArrayList<>();
-        history.add(new AgentMessage.System(def.systemPrompt()));
-        history.addAll(request.priorMessages());
-        history.add(new AgentMessage.User(request.userMessage()));
+        // P0-b：上下文由 ContextAssembler 分层装配（L1~L7）并按 token 预算裁剪。
+        // 兼容旧调用：若调用方只填了 RunRequest.priorMessages 而 context 为空，则用它作为窗口。
+        ContextInputs ctx = request.context();
+        if (ctx.priorMessages().isEmpty() && !request.priorMessages().isEmpty()) {
+            ctx = new ContextInputs(ctx.systemAddenda(), ctx.conversationSummary(),
+                    request.priorMessages(), ctx.profileMemories(), ctx.relatedMemories());
+        }
+        AssembledContext assembled = contextAssembler.assemble(
+                def, ctx, request.userMessage(), contextProperties);
+        List<AgentMessage> history = new ArrayList<>(assembled.messages());
         List<Step> steps = new ArrayList<>();
         List<String> draftIds = new ArrayList<>();
         int iterations = 0;
@@ -189,6 +215,10 @@ public class AgentRunner {
 
         traceRecorder.start(traceId, userId, conversationId,
                 org.slf4j.MDC.get(RequestId.MDC_KEY));
+        if (assembled.compacted()) {
+            traceRecorder.step(traceId, userId, 0, "system", "context-compaction", "ok",
+                    0, compactionSummary(assembled), null, null);
+        }
 
         while (true) {
             if (iterations >= maxIterations) {
@@ -198,11 +228,18 @@ public class AgentRunner {
                         iterations, toolCalls, lastModel);
             }
             iterations++;
+            // 运行中历史增长后的二次裁剪：保留开头全部 System 与最后一条 User
+            List<AgentMessage> trimmed = contextAssembler.trimForBudget(history, contextProperties);
+            if (trimmed.size() != history.size()) {
+                traceRecorder.step(traceId, userId, iterations, "system", "context-compaction", "ok",
+                        0, "dropped=" + (history.size() - trimmed.size()), null, null);
+                history = new ArrayList<>(trimmed);
+            }
             long callStart = System.currentTimeMillis();
 
             ChatCompletion completion;
             try {
-                completion = callModel(compactIfTooLong(history), def);
+                completion = callModel(history, def);
             } catch (Exception e) {
                 long cost = System.currentTimeMillis() - callStart;
                 traceRecorder.step(traceId, userId, iterations, "model", "unknown", "failed",
@@ -327,18 +364,11 @@ public class AgentRunner {
         throw lastFailure == null ? new IllegalStateException("模型调用失败") : lastFailure;
     }
 
-    /**
-     * 旧的在环上下文压缩：历史超过 60 条时保留首条 System + 最近 59 条。
-     * <p>P0-b 的 {@code ContextAssembler} 会接管上下文窗口与预算裁剪；在它落地前保留此行为。</p>
-     */
-    private List<AgentMessage> compactIfTooLong(List<AgentMessage> history) {
-        if (history.size() <= 60) {
-            return history;
-        }
-        List<AgentMessage> compacted = new ArrayList<>(60);
-        compacted.add(history.get(0));
-        compacted.addAll(history.subList(history.size() - 59, history.size()));
-        return compacted;
+    private String compactionSummary(AssembledContext assembled) {
+        return "droppedPrior=" + assembled.droppedPriorMessages()
+                + ",droppedMemories=" + assembled.droppedMemories()
+                + ",truncatedAddenda=" + assembled.truncatedAddenda()
+                + ",droppedSummary=" + assembled.droppedSummary();
     }
 
     private ChatCompletion invokeWithTimeout(ChatRequest request) throws Exception {

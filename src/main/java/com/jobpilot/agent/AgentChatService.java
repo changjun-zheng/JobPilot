@@ -4,6 +4,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jobpilot.ai.AgentMessage;
 import com.jobpilot.ai.FinishReason;
+import com.jobpilot.agent.context.ContextInputs;
+import com.jobpilot.agent.context.ContextProperties;
+import com.jobpilot.agent.context.ConversationSummarizer;
 import com.jobpilot.agent.definition.AgentRegistry;
 import com.jobpilot.agent.definition.AgentRouter;
 import com.jobpilot.conversation.ConversationService;
@@ -57,14 +60,20 @@ public class AgentChatService {
     private final AgentRunner agentRunner;
     private final ConversationService conversationService;
     private final AgentRouter agentRouter;
+    private final ContextProperties contextProperties;
+    private final ConversationSummarizer conversationSummarizer;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public AgentChatService(AgentRunner agentRunner,
                             ConversationService conversationService,
-                            AgentRouter agentRouter) {
+                            AgentRouter agentRouter,
+                            ContextProperties contextProperties,
+                            ConversationSummarizer conversationSummarizer) {
         this.agentRunner = agentRunner;
         this.conversationService = conversationService;
         this.agentRouter = agentRouter;
+        this.contextProperties = contextProperties;
+        this.conversationSummarizer = conversationSummarizer;
     }
 
     /**
@@ -103,14 +112,24 @@ public class AgentChatService {
             resolvedAgentId = agentRouter.resolve(agentId, bound);
         }
 
+        int summarizedCount = conversation.getSummarizedCount() == null
+                ? 0 : conversation.getSummarizedCount();
         List<AgentMessage> prior = toPriorMessages(
-                conversationService.loadRecentMessages(conversation.getId(), PRIOR_MESSAGE_LIMIT));
+                conversationService.loadWindowAfter(conversation.getId(), summarizedCount,
+                        contextProperties.maxRecentMessages()));
 
         // 先落用户消息（独立提交）再 run：run 内的工具/审批草稿都按这个 conversationId 挂载
         conversationService.appendUserMessage(userId, conversation.getId(), message);
 
-        AgentRunner.RunResult result = agentRunner.run(
-                new AgentRunner.RunRequest(resolvedAgentId, conversation.getId(), message, prior));
+        ContextInputs contextInputs = new ContextInputs(
+                List.of(),
+                conversation.getSummary(),
+                prior,
+                List.of(),   // P0-c 接入长期画像召回
+                List.of()    // P0-c 接入查询相关记忆召回
+        );
+        AgentRunner.RunResult result = agentRunner.run(new AgentRunner.RunRequest(
+                resolvedAgentId, conversation.getId(), message, List.of(), contextInputs));
 
         if (result.finishReason() != FinishReason.ERROR) {
             try {
@@ -119,6 +138,11 @@ public class AgentChatService {
             } catch (Exception e) {
                 log.warn("助手消息落库失败（答案已返回，不影响本轮）conversationId={} traceId={}",
                         conversation.getId(), result.traceId(), e);
+            }
+            try {
+                conversationSummarizer.maybeSummarize(userId, conversation.getId(), result.traceId());
+            } catch (Exception e) {
+                log.warn("会话摘要失败（不影响本轮对话）conversationId={}", conversation.getId(), e);
             }
         }
         return result;

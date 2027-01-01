@@ -99,6 +99,42 @@ public class ConversationService {
         insertMessage(userId, conversationId, MessageRole.ASSISTANT, content, stepsJson, traceId);
     }
 
+    /**
+     * 条件更新会话摘要（P0-b）：仅当数据库里的 {@code summarized_count} 仍等于 {@code expectedOldCount} 时写入。
+     * 返回 {@code false} 表示并发已更新 / 行不存在 / 跨租户，调用方应放弃本次结果。
+     */
+    @Transactional
+    public boolean updateSummary(String conversationId, String summary,
+                                 int newSummarizedCount, int expectedOldCount) {
+        UpdateWrapper<ConversationEntity> wrapper = new UpdateWrapper<>();
+        wrapper.eq("id", conversationId)
+                .eq("summarized_count", expectedOldCount)
+                .set("summary", summary)
+                .set("summarized_count", newSummarizedCount);
+        return conversationMapper.update(null, wrapper) > 0;
+    }
+
+    /** 会话消息总数（摘要器判断是否需要压缩） */
+    public int countMessages(String conversationId) {
+        Long total = messageMapper.selectCount(new QueryWrapper<ConversationMessageEntity>()
+                .eq("conversation_id", conversationId));
+        return total == null ? 0 : total.intValue();
+    }
+
+    /**
+     * 取 {@code summarizedCount} 之后、按时间升序的窗口消息（P0-b）。
+     * <p>offset 夹紧到 >=0，limit 夹紧到默认/上限；只有整数参与拼接，无 SQL 注入面。</p>
+     */
+    public List<ConversationMessageEntity> loadWindowAfter(String conversationId,
+                                                           int summarizedCount, int limit) {
+        int offset = Math.max(0, summarizedCount);
+        QueryWrapper<ConversationMessageEntity> wrapper = new QueryWrapper<>();
+        wrapper.eq("conversation_id", conversationId)
+                .orderByAsc("created_at").orderByAsc("id")
+                .last("LIMIT " + offset + ", " + clampLimit(limit));
+        return messageMapper.selectList(wrapper);
+    }
+
     /** 删除会话及其全部消息；先确认存在（无外键时跨租户/不存在会静默 0 行并谎报成功）。 */
     @Transactional
     public void delete(String id) {
