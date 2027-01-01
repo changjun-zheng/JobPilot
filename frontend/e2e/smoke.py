@@ -85,6 +85,35 @@ with sync_playwright() as p:
     report["account_has_export"] = "导出我的数据" in acct
     if not report["account_has_quota"] or not report["account_has_export"]:
         raise AssertionError("账号页缺少配额条或导出按钮")
+
+    # 投递看板：通过弹窗真实新增一条投递，验证表单与统计联动
+    page.goto(BASE + "/applications", wait_until="networkidle")
+    page.get_by_role("button", name="新增投递").click()
+    dialog = page.locator(".el-dialog:visible")
+    dialog.locator("input[placeholder='如：字节跳动']").fill("字节跳动")
+    dialog.locator("input[placeholder='如：Java 后端开发']").fill("Java 后端开发")
+    dialog.locator("textarea").fill("官网投递，等待笔试通知")
+    dialog.get_by_role("button", name="保存").click()
+    page.wait_for_timeout(900)
+    apps_body = page.locator("body").inner_text()
+    report["application_created"] = "字节跳动" in apps_body and "Java 后端开发" in apps_body
+    if not report["application_created"]:
+        raise AssertionError("新增投递后列表未出现记录")
+    page.screenshot(path=str(OUT / "03-applications-filled.png"))
+
+    # 移动端：核心页面不允许出现横向溢出
+    page.set_viewport_size({"width": 390, "height": 844})
+    mobile_overflow = {}
+    for path in ["/chat", "/applications", "/profile", "/account"]:
+        page.goto(BASE + path, wait_until="networkidle")
+        page.wait_for_timeout(500)
+        overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+        mobile_overflow[path] = overflow
+        if path == "/chat":
+            page.screenshot(path=str(OUT / "06-mobile-chat.png"), full_page=True)
+    report["mobile_overflow"] = mobile_overflow
+    if any(v > 2 for v in mobile_overflow.values()):
+        raise AssertionError(f"移动端出现横向溢出：{mobile_overflow}")
     browser.close()
 
 print(json.dumps(report, ensure_ascii=False, indent=2))

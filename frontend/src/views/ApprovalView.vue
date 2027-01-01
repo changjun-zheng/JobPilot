@@ -137,15 +137,19 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="approvals">
-    <el-card>
-      <template #header>
-        <div class="head">
-          <span>审批中心</span>
-          <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-        </div>
-      </template>
+  <div class="approvals page-shell">
+    <div class="page-head">
+      <div class="page-head-main">
+        <div class="page-eyebrow">HUMAN IN THE LOOP</div>
+        <h1 class="page-title">审批中心</h1>
+        <p class="page-desc">需要你确认的写入操作会集中出现在这里，通过后才会真正执行。</p>
+      </div>
+      <div class="page-actions">
+        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+      </div>
+    </div>
 
+    <el-card class="panel-card">
       <el-alert
         type="info"
         :closable="false"
@@ -155,9 +159,9 @@ onMounted(load)
       />
 
       <el-table v-loading="loading" :data="rows" border empty-text="暂无审批草稿">
-        <el-table-column label="工具" min-width="180">
+        <el-table-column label="工具" min-width="190">
           <template #default="{ row }">
-            <div>{{ toolLabel(row.toolName) }}</div>
+            <div class="tool-name">{{ toolLabel(row.toolName) }}</div>
             <div class="mono">{{ row.toolName }}</div>
           </template>
         </el-table-column>
@@ -187,21 +191,27 @@ onMounted(load)
     <el-dialog v-model="dialogVisible" title="审批详情" width="680px">
       <div v-loading="detailLoading" class="detail">
         <template v-if="detail">
-          <div class="meta-row">
-            <span>草稿：</span><span class="mono">{{ detail.draftId }}</span>
-          </div>
-          <div class="meta-row">
-            <span>工具：</span><span>{{ toolLabel(detail.toolName) }}（{{ detail.toolName }}）</span>
-          </div>
-          <div class="meta-row">
-            <span>状态：</span>
-            <el-tag :type="STATUS_TAG[detail.status] ?? 'info'">{{ statusLabel(detail.status) }}</el-tag>
-          </div>
-          <div v-if="detail.resultRef" class="meta-row">
-            <span>结果引用：</span><span class="mono">{{ detail.resultRef }}</span>
-          </div>
-          <div v-if="detail.writtenMemoryIds.length" class="meta-row">
-            <span>已写入记忆：</span><span>{{ detail.writtenMemoryIds.length }} 条</span>
+          <div class="detail-meta">
+            <div class="meta-row">
+              <span class="meta-label">草稿</span>
+              <span class="mono">{{ detail.draftId }}</span>
+            </div>
+            <div class="meta-row">
+              <span class="meta-label">工具</span>
+              <span>{{ toolLabel(detail.toolName) }}（{{ detail.toolName }}）</span>
+            </div>
+            <div class="meta-row">
+              <span class="meta-label">状态</span>
+              <el-tag :type="STATUS_TAG[detail.status] ?? 'info'" size="small">{{ statusLabel(detail.status) }}</el-tag>
+            </div>
+            <div v-if="detail.resultRef" class="meta-row">
+              <span class="meta-label">结果引用</span>
+              <span class="mono">{{ detail.resultRef }}</span>
+            </div>
+            <div v-if="detail.writtenMemoryIds.length" class="meta-row">
+              <span class="meta-label">已写入记忆</span>
+              <span>{{ detail.writtenMemoryIds.length }} 条</span>
+            </div>
           </div>
 
           <template v-if="detail.candidates.length">
@@ -239,43 +249,63 @@ onMounted(load)
 </template>
 
 <style scoped>
-.head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
 .tip {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
+}
+.tool-name {
+  color: #0f172a;
+  font-weight: 600;
 }
 .mono {
+  color: #64748b;
   font-family: Consolas, monospace;
   font-size: 12px;
-  color: #64748b;
   word-break: break-all;
 }
 .detail {
   min-height: 120px;
 }
+.detail-meta {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid #e8eef6;
+  border-radius: 12px;
+  background: #f8fafc;
+}
 .meta-row {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   align-items: center;
-  margin-bottom: 8px;
-  font-size: 13.5px;
+  color: #334155;
+  font-size: 13px;
+}
+.meta-label {
+  width: 72px;
+  flex-shrink: 0;
+  color: #94a3b8;
+  font-weight: 600;
 }
 .section-title {
-  margin: 16px 0 10px;
-  font-weight: 600;
+  margin: 18px 0 10px;
+  color: #0f172a;
   font-size: 14px;
+  font-weight: 700;
 }
 .candidate {
   display: flex;
-  gap: 10px;
-  padding: 10px;
-  border: 1px solid #e6e9f0;
-  border-radius: 8px;
-  margin-bottom: 8px;
   align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 9px;
+  padding: 12px 13px;
+  border: 1px solid #e8eef6;
+  border-radius: 12px;
+  background: #fff;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.candidate:hover {
+  border-color: #bfdbfe;
+  box-shadow: 0 8px 20px -18px rgba(37, 99, 235, 0.4);
 }
 .candidate-body {
   flex: 1;
@@ -283,18 +313,19 @@ onMounted(load)
 }
 .candidate-head {
   display: flex;
-  gap: 8px;
   align-items: center;
-  margin-bottom: 4px;
+  gap: 8px;
+  margin-bottom: 5px;
 }
 .candidate-content {
+  color: #1e293b;
   font-size: 14px;
-  line-height: 1.6;
+  line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
 }
 .muted {
   color: #64748b;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 </style>

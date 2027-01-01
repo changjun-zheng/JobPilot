@@ -184,61 +184,94 @@ function restart() {
 </script>
 
 <template>
-  <div class="interview">
+  <div class="interview page-shell">
+    <div class="page-head">
+      <div class="page-head-main">
+        <div class="page-eyebrow">MOCK INTERVIEW</div>
+        <h1 class="page-title">面试模拟</h1>
+        <p class="page-desc">选好目标岗位与公司，让 AI 面试官基于你的简历和面经逐轮追问，结束后生成评估报告。</p>
+      </div>
+    </div>
+
     <!-- 设置 -->
-    <el-card v-if="stage === 'setup'" class="panel-card">
-      <template #header>开始一场模拟面试</template>
-      <el-form label-width="96px" @submit.prevent="begin">
-        <el-form-item label="目标岗位">
-          <el-select
-            v-model="setup.position"
-            class="w220"
-            clearable
-            placeholder="全部岗位"
-            @change="loadCompanies"
-          >
-            <el-option v-for="p in positions" :key="p.id" :value="p.name" :label="p.name" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="目标公司" required>
-          <el-select
-            v-model="setup.companyIds"
-            class="wfull"
-            multiple
-            filterable
-            placeholder="选择一家或多家公司（多家 = 混成一套题）"
-          >
-            <el-option
-              v-for="c in companies"
-              :key="c.id"
-              :value="c.id"
-              :label="`${c.name}（${TIER_LABEL[c.tier] ?? c.tier}）`"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="难度">
-          <el-select v-model="setup.difficultyOverride" class="w220">
-            <el-option v-for="d in DIFFICULTIES" :key="d.value" :value="d.value" :label="d.label" />
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :loading="loading" @click="begin">开始面试</el-button>
-          <span class="hint">基于你的简历与这些公司的面经提问；选多家会取最高难度、混成一套题。</span>
-        </el-form-item>
+    <el-card v-if="stage === 'setup'" class="panel-card setup-card">
+      <div class="setup-banner">
+        <span class="setup-icon">🎙️</span>
+        <div class="setup-copy">
+          <h2>开始一场模拟面试</h2>
+          <p>基于你的简历与这些公司的面经提问；选多家会取最高难度、混成一套题。</p>
+        </div>
+        <span class="setup-badge"><i aria-hidden="true"></i>AI 面试官就绪</span>
+      </div>
+
+      <el-form label-position="top" class="setup-form" @submit.prevent="begin">
+        <div class="setup-grid">
+          <el-form-item label="目标岗位">
+            <el-select
+              v-model="setup.position"
+              class="wfull"
+              clearable
+              placeholder="全部岗位"
+              @change="loadCompanies"
+            >
+              <el-option v-for="p in positions" :key="p.id" :value="p.name" :label="p.name" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="难度">
+            <el-select v-model="setup.difficultyOverride" class="wfull">
+              <el-option v-for="d in DIFFICULTIES" :key="d.value" :value="d.value" :label="d.label" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="目标公司" required class="span-2">
+            <el-select
+              v-model="setup.companyIds"
+              class="wfull"
+              multiple
+              filterable
+              placeholder="选择一家或多家公司（多家 = 混成一套题）"
+            >
+              <el-option
+                v-for="c in companies"
+                :key="c.id"
+                :value="c.id"
+                :label="`${c.name}（${TIER_LABEL[c.tier] ?? c.tier}）`"
+              />
+            </el-select>
+          </el-form-item>
+        </div>
+        <div class="setup-actions">
+          <el-button type="primary" size="large" :loading="loading" @click="begin">开始面试</el-button>
+          <span class="hint">面试结束后可把薄弱点经你确认写入长期记忆（HITL）。</span>
+        </div>
       </el-form>
     </el-card>
 
     <!-- 面试 -->
     <div v-else-if="stage === 'interview'" class="thread-wrap">
       <div class="thread-head">
-        <span>第 {{ round }}/{{ totalRounds }} 轮 · {{ PHASE_LABEL[phase] ?? phase }}</span>
-        <el-button link type="warning" :disabled="loading" @click="endEarly">结束并出报告</el-button>
+        <div class="thread-status">
+          <span class="status-icon">🎙️</span>
+          <div>
+            <strong>第 {{ round }}/{{ totalRounds }} 轮 · {{ PHASE_LABEL[phase] ?? phase }}</strong>
+            <span>AI 面试官正在追问，尽量结合项目细节回答</span>
+          </div>
+        </div>
+        <el-button text type="warning" :disabled="loading" @click="endEarly">结束并出报告</el-button>
       </div>
+      <div class="progress-track" aria-hidden="true">
+        <span :style="{ width: `${Math.min(100, (round / Math.max(1, totalRounds)) * 100)}%` }"></span>
+      </div>
+
       <div ref="threadRef" class="messages">
         <div v-for="(m, i) in messages" :key="i" class="msg" :class="m.role.toLowerCase()">
-          <div class="bubble">{{ m.content }}</div>
+          <div class="msg-avatar">{{ m.role === 'CANDIDATE' ? '我' : 'AI' }}</div>
+          <div class="msg-body">
+            <div class="msg-role">{{ m.role === 'CANDIDATE' ? '我的回答' : '面试官' }}</div>
+            <div class="bubble">{{ m.content }}</div>
+          </div>
         </div>
       </div>
+
       <div class="composer">
         <el-input
           v-model="answer"
@@ -257,21 +290,35 @@ function restart() {
     <!-- 报告 -->
     <div v-else class="report-wrap">
       <el-card class="panel-card">
-        <template #header>评估报告</template>
+        <div class="report-title">
+          <span class="report-icon">📊</span>
+          <div>
+            <h2>评估报告</h2>
+            <p>来自 AI 面试官的整体表现总结</p>
+          </div>
+        </div>
         <p class="summary">{{ report?.report.summary }}</p>
         <el-table v-if="report?.report.dimensions.length" :data="report.report.dimensions" border>
-          <el-table-column label="维度" prop="name" width="140" />
+          <el-table-column label="维度" prop="name" width="150" />
           <el-table-column label="点评" prop="comment" />
-          <el-table-column label="评分" width="90">
-            <template #default="{ row }">{{ row.score ?? '—' }}</template>
+          <el-table-column label="评分" width="90" align="center">
+            <template #default="{ row }">
+              <span class="score">{{ row.score ?? '—' }}</span>
+            </template>
           </el-table-column>
         </el-table>
       </el-card>
 
       <el-card class="panel-card">
-        <template #header>值得长期记住的弱点</template>
+        <div class="report-title">
+          <span class="report-icon warn">🧠</span>
+          <div>
+            <h2>值得长期记住的弱点</h2>
+            <p>勾选需要写入长期记忆的内容，后续练习会更有针对性</p>
+          </div>
+        </div>
         <template v-if="report && report.candidateIds.length">
-          <el-checkbox-group v-model="selected">
+          <el-checkbox-group v-model="selected" class="weak-list">
             <div v-for="(w, i) in report.report.weaknesses" :key="i" class="weak">
               <el-checkbox :value="report.candidateIds[i]" :disabled="approved">
                 {{ w.content }}
@@ -279,117 +326,456 @@ function restart() {
               <span v-if="w.note" class="weak-note">{{ w.note }}</span>
             </div>
           </el-checkbox-group>
-          <el-button
-            type="primary"
-            class="approve-btn"
-            :loading="loading"
-            :disabled="approved"
-            @click="approve"
-          >
-            {{ approved ? '已写入' : '写入选中的弱点' }}
-          </el-button>
-          <span class="hint">经你确认后才写入长期记忆（HITL）。</span>
+          <div class="weak-actions">
+            <el-button
+              type="primary"
+              class="approve-btn"
+              :loading="loading"
+              :disabled="approved"
+              @click="approve"
+            >
+              {{ approved ? '已写入' : '写入选中的弱点' }}
+            </el-button>
+            <span class="hint">经你确认后才写入长期记忆（HITL）。</span>
+          </div>
         </template>
         <el-empty v-else description="本次面试没有识别出需要长期记住的弱点" :image-size="60" />
       </el-card>
 
-      <el-button @click="restart">再面一场</el-button>
+      <div>
+        <el-button @click="restart">再面一场</el-button>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.interview {
-  flex: 1;
-  min-height: 0;
+/* ── 设置 ─────────────────────────────────────────────── */
+.setup-card :deep(.el-card__body) {
+  padding: 0;
+}
+
+.setup-banner {
   display: flex;
-  flex-direction: column;
-  overflow-y: auto;
+  align-items: center;
+  gap: 14px;
+  padding: 24px 26px;
+  border-bottom: 1px solid #eef2f7;
+  background:
+    radial-gradient(420px 200px at 92% 0%, rgba(191, 219, 254, 0.55), transparent 70%),
+    linear-gradient(120deg, #f8fbff 0%, #ffffff 62%);
 }
-.panel-card {
-  margin-bottom: 16px;
+
+.setup-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  border-radius: 14px;
+  background: linear-gradient(145deg, #2563eb, #4f46e5);
+  font-size: 22px;
+  box-shadow: 0 12px 22px -12px rgba(37, 99, 235, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
-.w220 {
-  width: 220px;
+
+.setup-copy {
+  flex: 1;
+  min-width: 0;
 }
+
+.setup-copy h2 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+}
+
+.setup-copy p {
+  margin: 5px 0 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.setup-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 5px 11px;
+  border: 1px solid #d1fae5;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.setup-badge i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.14);
+}
+
+.setup-form {
+  padding: 22px 26px 24px;
+}
+
+.setup-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 20px;
+  max-width: 760px;
+}
+
+.span-2 {
+  grid-column: span 2;
+}
+
+.setup-form :deep(.el-form-item) {
+  margin-bottom: 18px;
+}
+
+.setup-form :deep(.el-form-item__label) {
+  margin-bottom: 6px;
+}
+
 .wfull {
   width: 100%;
-  max-width: 460px;
 }
+
+.setup-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  max-width: 760px;
+}
+
 .hint {
   color: #94a3b8;
-  font-size: 12.5px;
-  margin-left: 12px;
+  font-size: 12px;
+  line-height: 1.55;
 }
+
+/* ── 面试对话 ─────────────────────────────────────────── */
 .thread-wrap {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: #fff;
-  border: 1px solid #e6e9f0;
-  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(226, 232, 240, 0.88);
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 18px 44px -28px rgba(30, 64, 175, 0.25);
 }
+
 .thread-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 1px solid #e6e9f0;
-  font-weight: 600;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid #eef2f7;
 }
+
+.thread-status {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.status-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #2563eb, #4f46e5);
+  font-size: 17px;
+}
+
+.thread-status strong {
+  display: block;
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.thread-status span:last-child {
+  display: block;
+  margin-top: 2px;
+  color: #64748b;
+  font-size: 11.5px;
+}
+
+.progress-track {
+  height: 3px;
+  flex-shrink: 0;
+  background: #eef2f7;
+}
+
+.progress-track span {
+  display: block;
+  height: 100%;
+  border-radius: 0 3px 3px 0;
+  background: linear-gradient(90deg, #2563eb, #38bdf8);
+  transition: width 0.3s ease;
+}
+
 .messages {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 20px;
+  padding: 24px 28px;
+  background: linear-gradient(180deg, #fbfdff 0%, #ffffff 22%);
 }
+
 .msg {
-  margin-bottom: 14px;
   display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  margin-bottom: 20px;
 }
+
 .msg.candidate {
-  justify-content: flex-end;
+  flex-direction: row-reverse;
 }
-.bubble {
-  max-width: 78%;
-  padding: 10px 14px;
-  border-radius: 10px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  line-height: 1.7;
-  font-size: 14px;
-  background: #f6f7fb;
+
+.msg-avatar {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 700;
 }
-.msg.candidate .bubble {
-  background: #4f46e5;
+
+.msg.interviewer .msg-avatar {
+  background: linear-gradient(145deg, #0f172a, #1e3a8a);
+  color: #bfdbfe;
+}
+
+.msg.candidate .msg-avatar {
+  background: linear-gradient(145deg, #2563eb, #4f46e5);
   color: #fff;
 }
-.composer {
-  border-top: 1px solid #e6e9f0;
-  padding: 12px;
+
+.msg-body {
   display: flex;
-  gap: 10px;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  max-width: min(78%, 720px);
+}
+
+.msg.candidate .msg-body {
   align-items: flex-end;
 }
-.send-btn {
-  height: 40px;
+
+.msg-role {
+  margin-bottom: 5px;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 600;
 }
+
+.bubble {
+  padding: 12px 15px;
+  border-radius: 16px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.72;
+  font-size: 14px;
+}
+
+.msg.interviewer .bubble {
+  border: 1px solid #e8eef7;
+  border-top-left-radius: 5px;
+  background: #fff;
+  color: #1e293b;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 10px 24px -22px rgba(15, 23, 42, 0.35);
+}
+
+.msg.candidate .bubble {
+  border-top-right-radius: 5px;
+  background: linear-gradient(135deg, #2563eb, #4f46e5);
+  color: #fff;
+  box-shadow: 0 10px 20px -14px rgba(37, 99, 235, 0.75);
+}
+
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-shrink: 0;
+  margin: 0 20px 16px;
+  padding: 8px 8px 8px 10px;
+  border: 1px solid #dbe4f0;
+  border-radius: 18px;
+  background: #f8fafc;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+
+.composer:focus-within {
+  border-color: #93c5fd;
+  background: #fff;
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.09);
+}
+
+.composer :deep(.el-textarea__inner) {
+  min-height: 72px !important;
+  padding: 9px 10px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.composer :deep(.el-textarea__inner:focus) {
+  box-shadow: none;
+}
+
+.send-btn {
+  height: 44px;
+  padding: 0 18px;
+  border-radius: 12px;
+  flex-shrink: 0;
+}
+
+/* ── 报告 ─────────────────────────────────────────────── */
+.report-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 6px;
+}
+
+.report-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.report-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  background: #eff6ff;
+  font-size: 18px;
+}
+
+.report-icon.warn {
+  background: #fffbeb;
+}
+
+.report-title h2 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.report-title p {
+  margin: 3px 0 0;
+  color: #64748b;
+  font-size: 12px;
+}
+
 .summary {
-  margin: 0 0 12px;
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  border: 1px solid #e8eef6;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 13.5px;
   line-height: 1.8;
 }
+
+.score {
+  display: inline-block;
+  min-width: 32px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-weight: 800;
+  text-align: center;
+}
+
+.weak-list {
+  display: block;
+}
+
 .weak {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  padding: 4px 0;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  padding: 11px 12px;
+  border: 1px solid #e8eef6;
+  border-radius: 12px;
+  background: #fff;
 }
+
 .weak-note {
   color: #94a3b8;
-  font-size: 12.5px;
+  font-size: 12px;
 }
+
+.weak-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
 .approve-btn {
-  margin-top: 12px;
+  margin-top: 0;
+}
+
+@media (max-width: 720px) {
+  .setup-banner {
+    flex-wrap: wrap;
+    padding: 18px;
+  }
+  .setup-badge {
+    display: none;
+  }
+  .setup-form {
+    padding: 18px;
+  }
+  .setup-grid {
+    grid-template-columns: 1fr;
+  }
+  .span-2 {
+    grid-column: span 1;
+  }
+  .messages {
+    padding: 18px 14px;
+  }
+  .msg-body {
+    max-width: 86%;
+  }
+  .composer {
+    margin: 0 12px 12px;
+  }
 }
 </style>

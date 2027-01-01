@@ -79,6 +79,11 @@ async function load() {
   }
 }
 
+function pickStatus(status: ApplicationStatus) {
+  filterStatus.value = filterStatus.value === status ? '' : status
+  void load()
+}
+
 function resetForm() {
   form.company = ''
   form.position = ''
@@ -170,31 +175,40 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="applications">
-    <el-card>
-      <template #header>
-        <div class="head">
-          <span>投递看板</span>
-          <div class="actions">
-            <el-select v-model="filterStatus" clearable placeholder="按状态筛选" style="width: 150px" @change="load">
-              <el-option v-for="s in STATUSES" :key="s" :label="STATUS_LABEL[s]" :value="s" />
-            </el-select>
-            <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-            <el-button type="primary" :icon="Plus" @click="openCreate">新增投递</el-button>
-          </div>
-        </div>
-      </template>
+  <div class="applications page-shell">
+    <div class="page-head">
+      <div class="page-head-main">
+        <div class="page-eyebrow">APPLICATION TRACKER</div>
+        <h1 class="page-title">投递看板</h1>
+        <p class="page-desc">集中记录每一次投递，从「想投」到「Offer」一眼看清进度。</p>
+      </div>
+      <div class="page-actions">
+        <el-select v-model="filterStatus" clearable placeholder="按状态筛选" style="width: 150px" @change="load">
+          <el-option v-for="s in STATUSES" :key="s" :label="STATUS_LABEL[s]" :value="s" />
+        </el-select>
+        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+        <el-button type="primary" :icon="Plus" @click="openCreate">新增投递</el-button>
+      </div>
+    </div>
 
+    <el-card class="panel-card">
       <div class="stats">
-        <div v-for="c in statCards" :key="c.status" class="stat" @click="filterStatus = c.status; load()">
-          <div class="stat-count">{{ c.count }}</div>
-          <div class="stat-label">{{ STATUS_LABEL[c.status as ApplicationStatus] }}</div>
-        </div>
+        <button
+          v-for="c in statCards"
+          :key="c.status"
+          type="button"
+          class="stat"
+          :class="[`status-${c.status.toLowerCase()}`, { active: filterStatus === c.status }]"
+          @click="pickStatus(c.status)"
+        >
+          <span class="stat-top"><i class="stat-dot" aria-hidden="true"></i>{{ STATUS_LABEL[c.status] }}</span>
+          <span class="stat-count">{{ c.count }}</span>
+        </button>
       </div>
 
       <el-table v-loading="loading" :data="rows" border empty-text="还没有投递记录，先新增一条吧">
-        <el-table-column prop="company" label="公司" min-width="140" />
-        <el-table-column prop="position" label="岗位" min-width="160" />
+        <el-table-column prop="company" label="公司" min-width="150" />
+        <el-table-column prop="position" label="岗位" min-width="170" />
         <el-table-column label="状态" width="130">
           <template #default="{ row }">
             <el-tag :type="STATUS_TAG[row.status as ApplicationStatus] ?? 'info'">
@@ -253,7 +267,7 @@ onMounted(load)
           <el-input v-model="form.jdDocumentId" placeholder="知识库文档 ID（可选）" />
         </el-form-item>
         <el-form-item label="备注">
-          <el-input v-model="form.notes" type="textarea" :rows="3" maxlength="1000" show-word-limit />
+          <el-input v-model="form.notes" type="textarea" :rows="3" resize="none" maxlength="1000" show-word-limit />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -265,45 +279,88 @@ onMounted(load)
 </template>
 
 <style scoped>
-.head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
 .stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 10px;
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
+
 .stat {
-  border: 1px solid #e6e9f0;
-  border-radius: 8px;
-  padding: 10px 12px;
+  --tone: #64748b;
+  --tone-soft: #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid #e8eef6;
+  border-radius: 14px;
+  background: #fbfdff;
+  font-family: inherit;
+  text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
 }
+
 .stat:hover {
-  border-color: #0b5fff;
+  border-color: var(--tone);
+  background: #fff;
+  transform: translateY(-1px);
 }
-.stat-count {
-  font-size: 22px;
-  font-weight: 700;
-  color: #0f1115;
+
+.stat.active {
+  border-color: var(--tone);
+  background: #fff;
+  box-shadow: 0 10px 20px -16px var(--tone), 0 0 0 3px color-mix(in srgb, var(--tone) 10%, transparent);
 }
-.stat-label {
-  margin-top: 2px;
-  font-size: 12.5px;
+
+.stat-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: #64748b;
+  font-size: 12px;
+  font-weight: 600;
 }
+
+.stat-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tone);
+  box-shadow: 0 0 0 3px var(--tone-soft);
+}
+
+.stat-count {
+  color: #0f172a;
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.status-wishlist { --tone: #64748b; --tone-soft: #e2e8f0; }
+.status-applied { --tone: #2563eb; --tone-soft: #dbeafe; }
+.status-screening { --tone: #d97706; --tone-soft: #fef3c7; }
+.status-interviewing { --tone: #7c3aed; --tone-soft: #ede9fe; }
+.status-offer { --tone: #059669; --tone-soft: #d1fae5; }
+.status-rejected { --tone: #e11d48; --tone-soft: #ffe4e6; }
+.status-withdrawn { --tone: #94a3b8; --tone-soft: #e2e8f0; }
+
 .gap {
   margin-left: 6px;
+}
+
+@media (max-width: 1080px) {
+  .stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>
