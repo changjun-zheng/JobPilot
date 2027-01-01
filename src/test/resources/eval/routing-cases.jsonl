@@ -1,0 +1,6 @@
+{"name":"short-greeting","lastMessage":"你好","hasToolResult":false,"expectedModel":"fast-m"}
+{"name":"short-resume-question","lastMessage":"帮我看看简历","hasToolResult":false,"expectedModel":"fast-m"}
+{"name":"short-followup","lastMessage":"继续","hasToolResult":false,"expectedModel":"fast-m"}
+{"name":"tool-result-needs-synthesis","lastMessage":"共 3 家投递","hasToolResult":true,"expectedModel":"strong-m"}
+{"name":"long-planning-question","lastMessage":"请结合我过去三年的项目经历和全部投递记录，详细分析我目前还缺少哪些核心技术栈，并给出按优先级排序的学习计划与时间表。","hasToolResult":false,"expectedModel":"strong-m"}
+{"name":"tool-result-even-short-message","lastMessage":"好","hasToolResult":true,"expectedModel":"strong-m"}

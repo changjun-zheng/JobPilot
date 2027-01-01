@@ -1,0 +1,7 @@
+{"name":"create-application","query":"记录投递：字节跳动 Java 后端实习","expected":"application_create"}
+{"name":"stats-application-count","query":"我一共投了多少家公司？帮我统计一下","expected":"application_stats"}
+{"name":"query-application-list","query":"列出我的投递记录，跟进进度如何","expected":"application_query"}
+{"name":"update-application-status","query":"我面试了，把状态改成已发 offer","expected":"application_update"}
+{"name":"analyze-job-description","query":"分析岗位匹配度，看看这份 JD 的岗位要求","expected":"job_description_analyze"}
+{"name":"create-memory-candidate","query":"记住我的偏好，帮我复盘一下表达问题","expected":"memory_candidate_create"}
+{"name":"save-jd-analysis","query":"把这份分析存进知识库","expected":"save_jd_analysis_to_kb"}

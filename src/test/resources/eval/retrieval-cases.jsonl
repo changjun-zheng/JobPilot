@@ -1,0 +1,3 @@
+{"name":"java-concurrency","query":"Java 并发 线程池","candidates":[{"id":"d1#0#1","text":"熟悉 Java 并发编程与线程池调优"},{"id":"d2#0#1","text":"负责前端页面开发与组件封装"}],"expectedTop":"d1#0#1"}
+{"name":"mysql-index","query":"MySQL 索引优化","candidates":[{"id":"d3#0#1","text":"掌握 MySQL 索引优化与执行计划分析"},{"id":"d4#0#1","text":"熟悉 Redis 缓存与分布式锁"}],"expectedTop":"d3#0#1"}
+{"name":"spring-boot-autoconfig","query":"Spring Boot 自动装配","candidates":[{"id":"d5#0#1","text":"Spring Boot 自动装配原理与 Starter 机制"},{"id":"d6#0#1","text":"Java 集合框架源码分析"}],"expectedTop":"d5#0#1"}
