@@ -1,21 +1,33 @@
 package com.jobpilot.controller;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jobpilot.agent.AgentChatService;
 import com.jobpilot.agent.AgentRunner;
 import com.jobpilot.agent.ApprovalDraftService;
 import com.jobpilot.agent.ApprovalExecutionService;
 import com.jobpilot.agent.definition.AgentDefinition;
+import com.jobpilot.agent.guard.GuardScene;
 import com.jobpilot.agent.guard.GuardrailEvent;
+import com.jobpilot.agent.guard.InputGuardrail;
+import com.jobpilot.agent.stream.AgentStreamExecutor;
+import com.jobpilot.agent.stream.AgentStreamProperties;
+import com.jobpilot.agent.stream.SseAgentRunSink;
 import com.jobpilot.ai.Citation;
 import com.jobpilot.common.ApiException;
 import com.jobpilot.common.ApiResponse;
 import com.jobpilot.common.ErrorCode;
+import com.jobpilot.common.RequestId;
 import com.jobpilot.domain.AgentApprovalDraftEntity;
 import com.jobpilot.memory.MemoryService;
+import com.jobpilot.security.UserContext;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.constraints.NotBlank;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -24,8 +36,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 /**
@@ -48,15 +62,35 @@ public class AgentController {
     private final ApprovalExecutionService approvalExecutionService;
     private final ApprovalDraftService approvalDraftService;
     private final MemoryService memoryService;
+    private final AgentStreamExecutor agentStreamExecutor;
+    private final AgentStreamProperties streamProperties;
+    private final InputGuardrail inputGuardrail;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
+    @Autowired
     public AgentController(AgentChatService agentChatService,
                            ApprovalExecutionService approvalExecutionService,
                            ApprovalDraftService approvalDraftService,
-                           MemoryService memoryService) {
+                           MemoryService memoryService,
+                           AgentStreamExecutor agentStreamExecutor,
+                           AgentStreamProperties streamProperties,
+                           InputGuardrail inputGuardrail) {
         this.agentChatService = agentChatService;
         this.approvalExecutionService = approvalExecutionService;
         this.approvalDraftService = approvalDraftService;
         this.memoryService = memoryService;
+        this.agentStreamExecutor = agentStreamExecutor;
+        this.streamProperties = streamProperties;
+        this.inputGuardrail = inputGuardrail;
+    }
+
+    /** 旧 4 参构造器（兼容既有单测；流式端点需要完整依赖，由 Spring 注入 7 参构造器） */
+    public AgentController(AgentChatService agentChatService,
+                           ApprovalExecutionService approvalExecutionService,
+                           ApprovalDraftService approvalDraftService,
+                           MemoryService memoryService) {
+        this(agentChatService, approvalExecutionService, approvalDraftService, memoryService,
+                null, new AgentStreamProperties(0, 0, null), null);
     }
 
     public record RunRequest(
@@ -155,6 +189,41 @@ public class AgentController {
     public ApiResponse<RunResponse> run(@RequestBody @Validated RunRequest request) {
         return ApiResponse.ok(RunResponse.from(
                 agentChatService.chat(request.conversationId(), request.agentId(), request.message())));
+    }
+
+    /**
+     * 流式对话（P0-e）：请求线程同步完成认证与入口护栏（被拒直接返回普通 JSON 400/429），
+     * 通过后创建 SSE 连接并提交到有界线程池执行；事件为 start / delta / step / done / error。
+     */
+    @PostMapping(value = "/run/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter runStream(@RequestBody @Validated RunRequest request, HttpServletResponse response) {
+        String userId = UserContext.require();
+        if (inputGuardrail == null || agentStreamExecutor == null) {
+            throw new IllegalStateException("流式对话依赖未装配");
+        }
+        inputGuardrail.check(userId, request.message(), GuardScene.AGENT_CHAT);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        SseEmitter emitter = new SseEmitter(streamProperties.timeout().toMillis());
+        SseAgentRunSink sink = new SseAgentRunSink(emitter, objectMapper);
+        emitter.onTimeout(() -> {
+            log.warn("SSE 流式对话超时，关闭连接 conversationId={}", request.conversationId());
+            emitter.complete();
+        });
+        String requestId = MDC.get(RequestId.MDC_KEY);
+        agentStreamExecutor.submit(userId, requestId, () -> {
+            try {
+                agentChatService.chatStream(request.conversationId(), request.agentId(),
+                        request.message(), sink);
+            } catch (ApiException e) {
+                sink.onError(e.code().name(), e.getMessage());
+            } catch (RuntimeException e) {
+                log.error("流式对话任务异常 conversationId={}", request.conversationId(), e);
+                sink.onError("INTERNAL_ERROR", "服务内部错误，请稍后重试");
+            } finally {
+                emitter.complete();
+            }
+        });
+        return emitter;
     }
 
     /**

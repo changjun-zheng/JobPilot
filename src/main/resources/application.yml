@@ -107,6 +107,11 @@ jobpilot:
       block-injection: true
       verify-citations: true
       redact-secrets: true
+    # I-6 P0-e SSE 流式输出（专用有界线程池 + 连接超时）
+    stream:
+      pool-size: 4
+      queue-capacity: 20
+      timeout: 120s
   interview:
     # 面试模拟官（BRD US-3）：阶段弧线为 基础 → 项目深挖 → 压力，故 questions-per-round 必须正好 3 个
     questions-per-round: [3, 2, 2]

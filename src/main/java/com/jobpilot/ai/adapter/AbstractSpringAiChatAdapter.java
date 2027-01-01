@@ -2,6 +2,7 @@ package com.jobpilot.ai.adapter;
 
 import com.jobpilot.ai.AgentMessage;
 import com.jobpilot.ai.ChatCompletion;
+import com.jobpilot.ai.ChatDeltaListener;
 import com.jobpilot.ai.ChatPort;
 import com.jobpilot.ai.ChatRequest;
 import com.jobpilot.ai.FinishReason;
@@ -74,6 +75,112 @@ abstract class AbstractSpringAiChatAdapter implements ChatPort {
         return new ChatCompletion(content, toolCalls,
                 toolCalls.isEmpty() ? FinishReason.STOP : FinishReason.TOOL_CALLS,
                 toTokenUsage(response), providerId(), resolveModelName());
+    }
+
+    @Override
+    public ChatCompletion chat(ChatRequest request, ChatDeltaListener listener) {
+        ChatDeltaListener effective = listener == null ? ChatDeltaListener.NONE : listener;
+        StringBuilder content = new StringBuilder();
+        List<ToolCallAccumulator> accumulators = new ArrayList<>();
+        TokenUsage[] usage = new TokenUsage[1];
+
+        reactor.core.publisher.Flux<ChatResponse> stream = chatModel.stream(
+                new Prompt(toSpringMessages(request.messages()), toSpringOptions(request)));
+        if (stream != null) {
+            stream.doOnNext(chunk -> {
+                if (chunk == null || chunk.getResult() == null
+                        || chunk.getResult().getOutput() == null) {
+                    return;
+                }
+                AssistantMessage output = chunk.getResult().getOutput();
+                String text = output.getText();
+                if (text != null && !text.isEmpty()) {
+                    content.append(text);
+                    effective.onDelta(text);
+                }
+                if (output.hasToolCalls()) {
+                    mergeToolCalls(accumulators, output.getToolCalls());
+                }
+                TokenUsage chunkUsage = toTokenUsage(chunk);
+                if (chunkUsage != null) {
+                    usage[0] = chunkUsage;
+                }
+            }).blockLast();
+        }
+
+        String finalContent = content.toString().trim();
+        List<ToolCall> toolCalls = new ArrayList<>(accumulators.size());
+        for (ToolCallAccumulator accumulator : accumulators) {
+            toolCalls.add(accumulator.build());
+        }
+        if (finalContent.isEmpty() && toolCalls.isEmpty()) {
+            throw new IllegalStateException(providerId() + " 未返回有效回答");
+        }
+        return new ChatCompletion(finalContent, toolCalls,
+                toolCalls.isEmpty() ? FinishReason.STOP : FinishReason.TOOL_CALLS,
+                usage[0], providerId(), resolveModelName());
+    }
+
+    /**
+     * 合并流式 tool_calls 分片：OpenAI 兼容供应商把一次工具调用拆成多个增量 chunk，
+     * 首片带 id/name，后续片只带 arguments 片段（可能不带 id）。
+     */
+    private void mergeToolCalls(List<ToolCallAccumulator> accumulators,
+                                List<AssistantMessage.ToolCall> incoming) {
+        for (int i = 0; i < incoming.size(); i++) {
+            AssistantMessage.ToolCall call = incoming.get(i);
+            ToolCallAccumulator accumulator = findAccumulator(accumulators, call, i);
+            accumulator.merge(call);
+        }
+    }
+
+    private ToolCallAccumulator findAccumulator(List<ToolCallAccumulator> accumulators,
+                                                AssistantMessage.ToolCall call, int index) {
+        String id = call.id();
+        if (id != null && !id.isBlank()) {
+            for (ToolCallAccumulator accumulator : accumulators) {
+                if (id.equals(accumulator.id)) {
+                    return accumulator;
+                }
+            }
+        }
+        // 分片不带 id 时按同一 chunk 内的出现位置对应已有调用
+        if (index < accumulators.size()) {
+            ToolCallAccumulator byPosition = accumulators.get(index);
+            if (id == null || id.isBlank() || byPosition.id == null || byPosition.id.isBlank()) {
+                return byPosition;
+            }
+        }
+        ToolCallAccumulator created = new ToolCallAccumulator();
+        accumulators.add(created);
+        return created;
+    }
+
+    private static final class ToolCallAccumulator {
+        private String id = "";
+        private String name = "";
+        private final StringBuilder arguments = new StringBuilder();
+
+        void merge(AssistantMessage.ToolCall call) {
+            if ((id == null || id.isBlank()) && call.id() != null && !call.id().isBlank()) {
+                id = call.id();
+            }
+            String incomingName = call.name() == null ? "" : call.name();
+            if (!incomingName.isEmpty()) {
+                if (name.isEmpty() || incomingName.startsWith(name)) {
+                    name = incomingName;
+                } else if (!name.endsWith(incomingName)) {
+                    name = name + incomingName;
+                }
+            }
+            if (call.arguments() != null && !call.arguments().isEmpty()) {
+                arguments.append(call.arguments());
+            }
+        }
+
+        ToolCall build() {
+            return new ToolCall(id, name, arguments.toString());
+        }
     }
 
     /**

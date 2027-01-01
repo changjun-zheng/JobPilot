@@ -12,6 +12,8 @@ import com.jobpilot.agent.definition.AgentRegistry;
 import com.jobpilot.agent.definition.AgentRouter;
 import com.jobpilot.agent.guard.GuardScene;
 import com.jobpilot.agent.guard.InputGuardrail;
+import com.jobpilot.agent.stream.AgentRunSink;
+import com.jobpilot.common.ApiException;
 import com.jobpilot.conversation.ConversationService;
 import com.jobpilot.memory.MemoryRecallService;
 import com.jobpilot.domain.ConversationEntity;
@@ -111,7 +113,29 @@ public class AgentChatService {
         String userId = UserContext.require();
         // 入口护栏必须先于建会话/写消息：被拦截的请求不能留下任何会话记录
         inputGuardrail.check(userId, message, GuardScene.AGENT_CHAT);
+        return orchestrate(userId, conversationId, agentId, message, AgentRunSink.NOOP);
+    }
 
+    /**
+     * 流式对话编排（P0-e）：与 {@link #chat} 共用同一段编排逻辑，差异只在于把运行事件写给
+     * {@code sink}。入口护栏由调用方（Controller）在请求线程同步完成，本方法不重复检查，
+     * 以免一次请求被限流计数两次。
+     */
+    public void chatStream(String conversationId, String agentId, String message, AgentRunSink sink) {
+        AgentRunSink events = sink == null ? AgentRunSink.NOOP : sink;
+        try {
+            String userId = UserContext.require();
+            orchestrate(userId, conversationId, agentId, message, events);
+        } catch (ApiException e) {
+            events.onError(e.code().name(), e.getMessage());
+        } catch (RuntimeException e) {
+            log.error("流式对话编排异常 conversationId={} agentId={}", conversationId, agentId, e);
+            events.onError("INTERNAL_ERROR", "服务内部错误，请稍后重试");
+        }
+    }
+
+    private AgentRunner.RunResult orchestrate(String userId, String conversationId, String agentId,
+                                              String message, AgentRunSink sink) {
         boolean firstTurn = conversationId == null || conversationId.isBlank();
         ConversationEntity conversation;
         String resolvedAgentId;
@@ -150,8 +174,12 @@ public class AgentChatService {
                 profileMemories,
                 relatedMemories
         );
-        AgentRunner.RunResult result = agentRunner.run(new AgentRunner.RunRequest(
-                resolvedAgentId, conversation.getId(), message, List.of(), contextInputs));
+        AgentRunner.RunRequest runRequest = new AgentRunner.RunRequest(
+                resolvedAgentId, conversation.getId(), message, List.of(), contextInputs);
+        // 同步路径保持单参调用（旧 mock 只 stub run(RunRequest)）；流式路径走事件重载
+        AgentRunner.RunResult result = sink == AgentRunSink.NOOP
+                ? agentRunner.run(runRequest)
+                : agentRunner.run(runRequest, sink);
 
         if (result.finishReason() != FinishReason.ERROR) {
             try {

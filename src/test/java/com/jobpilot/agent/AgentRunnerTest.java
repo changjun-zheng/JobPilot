@@ -1,8 +1,10 @@
 package com.jobpilot.agent;
 
 import com.jobpilot.agent.definition.AgentRegistry;
+import com.jobpilot.agent.stream.AgentRunSink;
 import com.jobpilot.ai.AgentMessage;
 import com.jobpilot.ai.ChatCompletion;
+import com.jobpilot.ai.ChatDeltaListener;
 import com.jobpilot.ai.ChatPort;
 import com.jobpilot.ai.ChatRequest;
 import com.jobpilot.ai.Citation;
@@ -549,6 +551,145 @@ class AgentRunnerTest {
         assertThat(result.finishReason()).isEqualTo(FinishReason.ERROR);
         assertThat(result.guardrailEvents()).isEmpty();
         assertThat(stepNames()).doesNotContain("output-guardrail");
+    }
+
+    // ── P0-e：流式运行事件 ──────────────────────────────────────
+
+    @Test
+    void syncPathUsesSingleArgChatPortOnly() {
+        when(chatPort.chat(any())).thenReturn(completion("同步回答", List.of()));
+
+        runner.run(new AgentRunner.RunRequest("conv-1", "你好"));
+
+        verify(chatPort).chat(any());
+        verify(chatPort, org.mockito.Mockito.never()).chat(any(), any(ChatDeltaListener.class));
+    }
+
+    @Test
+    void streamingRunEmitsStartDeltaStepAndDoneInOrderAndUsesTwoArgPort() {
+        RecordingTool tool = new RecordingTool("echo", "ok");
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(tool));
+        runner = new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder,
+                new AgentProperties(5, 8, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"),
+                registryAllowing(toolRegistry, "echo"));
+        when(chatPort.chat(any(), any(ChatDeltaListener.class)))
+                .thenAnswer(invocation -> {
+                    ChatDeltaListener listener = invocation.getArgument(1);
+                    listener.onDelta("先");
+                    return toolCallCompletion("c1", "echo", "{}");
+                })
+                .thenAnswer(invocation -> {
+                    ChatDeltaListener listener = invocation.getArgument(1);
+                    listener.onDelta("最终");
+                    listener.onDelta("答案");
+                    return completion("最终答案", List.of());
+                });
+        List<String> events = new ArrayList<>();
+        AgentRunSink sink = new AgentRunSink() {
+            @Override
+            public boolean isStreaming() {
+                return true;
+            }
+
+            @Override
+            public void onStart(String traceId, String conversationId, String agentId) {
+                events.add("start:" + conversationId + ":" + agentId);
+            }
+
+            @Override
+            public void onDelta(String text) {
+                events.add("delta:" + text);
+            }
+
+            @Override
+            public void onStep(AgentRunner.Step step) {
+                events.add("step:" + step.kind() + ":" + step.name());
+            }
+
+            @Override
+            public void onDone(AgentRunner.RunResult result) {
+                events.add("done:" + result.answer());
+            }
+
+            @Override
+            public void onError(String code, String message) {
+                events.add("error:" + code);
+            }
+        };
+
+        AgentRunner.RunResult result = runner.run(
+                new AgentRunner.RunRequest("conv-1", "用一次工具"), sink);
+
+        assertThat(result.answer()).isEqualTo("最终答案");
+        assertThat(events).containsExactly(
+                "start:conv-1:job_copilot",
+                "delta:先",
+                "step:model:chat",
+                "step:tool:echo",
+                "delta:最终",
+                "delta:答案",
+                "step:model:chat",
+                "done:最终答案");
+        verify(chatPort, times(2)).chat(any(), any(ChatDeltaListener.class));
+        verify(chatPort, org.mockito.Mockito.never()).chat(any());
+    }
+
+    @Test
+    void streamingRunEmitsWholeAnswerAsSingleDeltaWhenPortHasNoIncrementalSupport() {
+        ChatPort legacyPort = request -> completion("完整答案", List.of());
+        AgentProperties props = new AgentProperties(5, 8, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local");
+        runner = new AgentRunner(legacyPort, new AgentToolRegistry(List.of()),
+                traceRecorder, usageRecorder, props, registryAllowing(new AgentToolRegistry(List.of())));
+        List<String> deltas = new ArrayList<>();
+        AgentRunSink sink = new RecordingSink(true, deltas, new ArrayList<>(), new ArrayList<>());
+
+        AgentRunner.RunResult result = runner.run(
+                new AgentRunner.RunRequest("conv-1", "你好"), sink);
+
+        assertThat(result.answer()).isEqualTo("完整答案");
+        assertThat(deltas).containsExactly("完整答案");
+    }
+
+    private static final class RecordingSink implements AgentRunSink {
+        private final boolean streaming;
+        private final List<String> deltas;
+        private final List<String> kinds;
+        private final List<String> dones;
+
+        private RecordingSink(boolean streaming, List<String> deltas, List<String> kinds, List<String> dones) {
+            this.streaming = streaming;
+            this.deltas = deltas;
+            this.kinds = kinds;
+            this.dones = dones;
+        }
+
+        @Override
+        public boolean isStreaming() {
+            return streaming;
+        }
+
+        @Override
+        public void onStart(String traceId, String conversationId, String agentId) {
+        }
+
+        @Override
+        public void onDelta(String text) {
+            deltas.add(text);
+        }
+
+        @Override
+        public void onStep(AgentRunner.Step step) {
+            kinds.add(step.kind());
+        }
+
+        @Override
+        public void onDone(AgentRunner.RunResult result) {
+            dones.add(result.answer());
+        }
+
+        @Override
+        public void onError(String code, String message) {
+        }
     }
 
     private List<String> stepNames() {

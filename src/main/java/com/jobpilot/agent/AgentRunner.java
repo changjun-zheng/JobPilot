@@ -11,6 +11,7 @@ import com.jobpilot.agent.guard.GuardrailEvent;
 import com.jobpilot.agent.guard.GuardrailProperties;
 import com.jobpilot.agent.guard.OutputGuardrail;
 import com.jobpilot.agent.guard.UntrustedContent;
+import com.jobpilot.agent.stream.AgentRunSink;
 import com.jobpilot.common.RequestId;
 import com.jobpilot.config.AgentProperties;
 import com.jobpilot.security.UserContext;
@@ -29,6 +30,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.jobpilot.ai.AgentMessage;
 import com.jobpilot.ai.ChatCompletion;
@@ -202,6 +204,18 @@ public class AgentRunner {
     }
 
     public RunResult run(RunRequest request) {
+        return run(request, AgentRunSink.NOOP);
+    }
+
+    /**
+     * 跑一轮 ReAct，并把运行事件写给 {@code sink}（P0-e）。
+     * <p>同步调用方传 {@link AgentRunSink#NOOP}（{@code run(request)} 即如此）；流式调用方传 SSE sink。
+     * 事件发点：trace 建立后 {@code onStart}，每轮模型正文 {@code onDelta*}，每个 model/tool step
+     * 完成后的 {@code onStep}，每个终态的 {@code onDone}（恰好一次）。编排层异常由编排层调用
+     * {@code onError}，runner 自身仍保持模型失败转 ERROR 罐头终态的既有语义。</p>
+     */
+    public RunResult run(RunRequest request, AgentRunSink sink) {
+        AgentRunSink events = sink == null ? AgentRunSink.NOOP : sink;
         // 未认证即失败，绝不带着空租户往下走
         String userId = UserContext.require();
         String traceId = Objects.requireNonNullElseGet(
@@ -236,6 +250,7 @@ public class AgentRunner {
 
         traceRecorder.start(traceId, userId, conversationId,
                 org.slf4j.MDC.get(RequestId.MDC_KEY));
+        events.onStart(traceId, conversationId, agentId);
         CitationRegistry citationRegistry = new CitationRegistry();
         if (assembled.compacted()) {
             traceRecorder.step(traceId, userId, 0, "system", "context-compaction", "ok",
@@ -247,7 +262,7 @@ public class AgentRunner {
                 return finish(traceId, userId, conversationId, agentId, startedAt, steps, draftIds,
                         FinishReason.BUDGET_EXHAUSTED,
                         "已达到最大迭代次数 " + maxIterations + "，未能得出结论。", "BUDGET_EXHAUSTED",
-                        iterations, toolCalls, lastModel, List.of(), citationRegistry);
+                        iterations, toolCalls, lastModel, List.of(), citationRegistry, events);
             }
             iterations++;
             // 运行中历史增长后的二次裁剪：保留开头全部 System 与最后一条 User
@@ -261,7 +276,7 @@ public class AgentRunner {
 
             ChatCompletion completion;
             try {
-                completion = callModel(history, def);
+                completion = callModel(history, def, events);
             } catch (Exception e) {
                 long cost = System.currentTimeMillis() - callStart;
                 traceRecorder.step(traceId, userId, iterations, "model", "unknown", "failed",
@@ -271,14 +286,16 @@ public class AgentRunner {
                 usageRecorder.recordLlmCall(userId, UsageScenario.AGENT, props.model(), null, false, traceId);
                 return finish(traceId, userId, conversationId, agentId, startedAt, steps, draftIds,
                         FinishReason.ERROR, "模型调用失败，请稍后重试。", "ERROR",
-                        iterations, toolCalls, lastModel, List.of(), citationRegistry);
+                        iterations, toolCalls, lastModel, List.of(), citationRegistry, events);
             }
 
             long modelCost = System.currentTimeMillis() - callStart;
-            steps.add(new Step(iterations, "model", "chat",
-                    modelCost, "ok", summarize(completion.content())));
+            Step modelStep = new Step(iterations, "model", "chat",
+                    modelCost, "ok", summarize(completion.content()));
+            steps.add(modelStep);
             traceRecorder.step(traceId, userId, iterations, "model", "chat", "ok",
                     modelCost, summarize(completion.content()), null, null);
+            events.onStep(modelStep);
             usageRecorder.recordLlmCall(userId, UsageScenario.AGENT, completion.model(),
                     completion.usage(), true, traceId);
             if (completion.model() != null) {
@@ -297,7 +314,7 @@ public class AgentRunner {
                         guardStatus, 0, guardDetail, null, null);
                 return finish(traceId, userId, conversationId, agentId, startedAt, steps, draftIds,
                         FinishReason.STOP, sanitized.text(), "OK",
-                        iterations, toolCalls, lastModel, sanitized.events(), citationRegistry);
+                        iterations, toolCalls, lastModel, sanitized.events(), citationRegistry, events);
             }
 
             history.add(new AgentMessage.Assistant(completion.content(), completion.toolCalls()));
@@ -309,18 +326,21 @@ public class AgentRunner {
                     return finish(traceId, userId, conversationId, agentId, startedAt, steps, draftIds,
                             FinishReason.BUDGET_EXHAUSTED,
                             "已达到工具调用上限 " + maxToolCalls + "，中止本轮。",
-                            "BUDGET_EXHAUSTED", iterations, toolCalls, lastModel, List.of(), citationRegistry);
+                            "BUDGET_EXHAUSTED", iterations, toolCalls, lastModel, List.of(),
+                            citationRegistry, events);
                 }
                 toolCalls++;
                 long toolStart = System.currentTimeMillis();
                 ToolExecutionResult result = executeTool(call, userId, conversationId, traceId, def);
                 long toolCost = System.currentTimeMillis() - toolStart;
 
-                steps.add(new Step(iterations, "tool", call.name(), toolCost,
-                        result.status().name().toLowerCase(), summarize(result.modelText())));
+                Step toolStep = new Step(iterations, "tool", call.name(), toolCost,
+                        result.status().name().toLowerCase(), summarize(result.modelText()));
+                steps.add(toolStep);
                 traceRecorder.step(traceId, userId, iterations, "tool", call.name(),
                         result.status().name().toLowerCase(), toolCost,
                         summarize(result.modelText()), call.arguments(), result.errorCode());
+                events.onStep(toolStep);
 
                 // 先登记引用并重排行首编号，再包裹为不可信外部内容，最后进入模型历史
                 String toolText = citationRegistry.attach(result);
@@ -341,7 +361,8 @@ public class AgentRunner {
             if (pendingApproval) {
                 return finish(traceId, userId, conversationId, agentId, startedAt, steps, draftIds,
                         FinishReason.STOP, "已生成待审批草稿，请前往审批中心确认后再执行。",
-                        "PENDING_APPROVAL", iterations, toolCalls, lastModel, List.of(), citationRegistry);
+                        "PENDING_APPROVAL", iterations, toolCalls, lastModel, List.of(),
+                        citationRegistry, events);
             }
         }
     }
@@ -377,14 +398,15 @@ public class AgentRunner {
      * 模型调用：超时 + 有限重试（ARCHITECTURE §6：30 秒，重试 1 次）。
      * 只下发当前 AgentDefinition 白名单里的工具定义。
      */
-    private ChatCompletion callModel(List<AgentMessage> history, AgentDefinition def) throws Exception {
+    private ChatCompletion callModel(List<AgentMessage> history, AgentDefinition def,
+                                     AgentRunSink sink) throws Exception {
         ChatRequest request = new ChatRequest(history, toolRegistry.definitions(def.allowedTools()),
                 props.model(), props.temperature(), props.maxTokens(), props.llmTimeout());
 
         Exception lastFailure = null;
         for (int attempt = 0; attempt <= props.llmRetry(); attempt++) {
             try {
-                return invokeWithTimeout(request);
+                return invokeWithTimeout(request, sink);
             } catch (TimeoutException e) {
                 lastFailure = e;
                 log.warn("Agent 模型调用超时（第 {} 次），llmTimeout={}", attempt + 1, props.llmTimeout());
@@ -403,9 +425,26 @@ public class AgentRunner {
                 + ",droppedSummary=" + assembled.droppedSummary();
     }
 
-    private ChatCompletion invokeWithTimeout(ChatRequest request) throws Exception {
-        CompletableFuture<ChatCompletion> future =
-                CompletableFuture.supplyAsync(() -> chatPort.chat(request), llmExecutor);
+    private ChatCompletion invokeWithTimeout(ChatRequest request, AgentRunSink sink) throws Exception {
+        CompletableFuture<ChatCompletion> future = CompletableFuture.supplyAsync(() -> {
+            // 同步路径必须只调单参：旧 mock 只 stub 单参会让两参返回 null
+            if (!sink.isStreaming()) {
+                return chatPort.chat(request);
+            }
+            AtomicBoolean deltaSeen = new AtomicBoolean(false);
+            ChatCompletion completion = chatPort.chat(request, delta -> {
+                if (delta != null && !delta.isEmpty()) {
+                    deltaSeen.set(true);
+                    sink.onDelta(delta);
+                }
+            });
+            // 适配器/端口不支持增量（如默认两参回退）时，把完整答案作为单个 delta 补发
+            if (!deltaSeen.get() && completion != null && completion.content() != null
+                    && !completion.content().isEmpty()) {
+                sink.onDelta(completion.content());
+            }
+            return completion;
+        }, llmExecutor);
         try {
             return future.get(props.llmTimeout().toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
@@ -426,14 +465,17 @@ public class AgentRunner {
                              long startedAt, List<Step> steps, List<String> draftIds,
                              FinishReason reason, String answer, String status,
                              int iterations, int toolCalls, String model,
-                             List<GuardrailEvent> guardrailEvents, CitationRegistry citationRegistry) {
+                             List<GuardrailEvent> guardrailEvents, CitationRegistry citationRegistry,
+                             AgentRunSink sink) {
         long cost = System.currentTimeMillis() - startedAt;
         traceRecorder.finish(traceId, userId, conversationId, cost, status, reason.name());
         usageRecorder.recordAgentRun(userId, model, iterations, toolCalls,
                 !"ERROR".equals(status), traceId);
-        return new RunResult(traceId, conversationId, agentId, answer, reason,
+        RunResult result = new RunResult(traceId, conversationId, agentId, answer, reason,
                 List.copyOf(steps), List.copyOf(draftIds), guardrailEvents,
                 citationRegistry == null ? List.of() : citationRegistry.citations());
+        sink.onDone(result);
+        return result;
     }
 
     private String extractDraftId(Object data) {
