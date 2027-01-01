@@ -38,6 +38,24 @@ with sync_playwright() as p:
     page.on("requestfailed", lambda r: report["failed_requests"].append(f"{r.method} {r.url} {r.failure}"))
 
     page.goto(BASE + "/login", wait_until="networkidle")
+    page.wait_for_function(
+        "() => { const img = document.querySelector('.hero-logo'); return !!img && img.complete && img.naturalWidth > 0; }"
+    )
+    favicon_links = page.eval_on_selector_all(
+        "link[rel='icon']",
+        "els => els.map(e => ({ href: e.getAttribute('href'), sizes: e.getAttribute('sizes'), type: e.getAttribute('type') }))",
+    )
+    favicon_status = {}
+    for link in favicon_links:
+        resp = page.request.get(BASE + link["href"])
+        favicon_status[link["href"]] = resp.status
+    report["favicon_links"] = favicon_links
+    report["favicon_status"] = favicon_status
+    report["hero_logo_loaded"] = page.locator(".hero-logo").evaluate(
+        "img => ({ src: img.getAttribute('src'), naturalWidth: img.naturalWidth })"
+    )
+    if not favicon_links or any(status != 200 for status in favicon_status.values()):
+        raise AssertionError(f"favicon 配置或加载失败：{favicon_links} / {favicon_status}")
     page.screenshot(path=str(OUT / "01-login.png"))
     page.get_by_role("tab", name="注册").click()
     page.locator("input[placeholder='you@example.com']:visible").fill(email)
@@ -47,6 +65,12 @@ with sync_playwright() as p:
     page.locator(".el-tab-pane:visible button:has-text('注册并登录')").click()
     page.wait_for_url("**/chat", timeout=15000)
     page.wait_for_timeout(1000)
+    page.wait_for_function(
+        "() => { const img = document.querySelector('.brand-mark'); return !!img && img.complete && img.naturalWidth > 0; }"
+    )
+    report["topbar_brand_loaded"] = page.locator(".brand-mark").evaluate(
+        "img => ({ src: img.getAttribute('src'), naturalWidth: img.naturalWidth })"
+    )
     report["registered"] = email
 
     for path, name in [
@@ -114,6 +138,17 @@ with sync_playwright() as p:
     report["mobile_overflow"] = mobile_overflow
     if any(v > 2 for v in mobile_overflow.values()):
         raise AssertionError(f"移动端出现横向溢出：{mobile_overflow}")
+
+    mobile_login = browser.new_page(viewport={"width": 390, "height": 844})
+    mobile_login.goto(BASE + "/login", wait_until="networkidle")
+    mobile_login.wait_for_function(
+        "() => { const img = document.querySelector('.mobile-brand img'); return !!img && img.complete && img.naturalWidth > 0; }"
+    )
+    report["mobile_login_brand_loaded"] = mobile_login.locator(".mobile-brand img").evaluate(
+        "img => ({ src: img.getAttribute('src'), naturalWidth: img.naturalWidth })"
+    )
+    mobile_login.screenshot(path=str(OUT / "01-login-mobile.png"))
+    mobile_login.close()
     browser.close()
 
 print(json.dumps(report, ensure_ascii=False, indent=2))

@@ -55,7 +55,7 @@ async function logout() {
       <div class="topbar-inner">
         <router-link to="/chat" class="brand" aria-label="JobPilot 首页">
           <span class="brand-mark-wrap">
-            <img src="/logo-mark.svg" alt="" width="34" height="34" class="brand-mark" />
+            <img src="/brand/jobpilot-icon-68.png" alt="" width="34" height="34" class="brand-mark" />
           </span>
           <span class="brand-name">Job<span class="brand-accent">Pilot</span></span>
         </router-link>
@@ -137,15 +137,15 @@ async function logout() {
 .brand-mark-wrap {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
-  box-shadow: 0 8px 16px -8px rgba(37, 99, 235, 0.65);
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
 }
 
 .brand-mark {
   display: block;
-  border-radius: 11px;
+  width: 34px;
+  height: 34px;
 }
 
 .brand-name {

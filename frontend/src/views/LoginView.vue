@@ -121,7 +121,7 @@ async function submitRegister() {
         <div class="hero-grid" aria-hidden="true"></div>
 
         <div class="hero-brand">
-          <img src="/logo-mark.svg" alt="" width="36" height="36" class="hero-logo" />
+          <img src="/brand/jobpilot-icon-72.png" alt="" width="36" height="36" class="hero-logo" />
           <span class="hero-brand-name">Job<span>Pilot</span></span>
         </div>
 
@@ -165,7 +165,7 @@ async function submitRegister() {
       <section class="auth-panel">
         <div class="auth-card">
           <div class="mobile-brand">
-            <img src="/logo-mark.svg" alt="" width="36" height="36" />
+            <img src="/brand/jobpilot-icon-72.png" alt="" width="36" height="36" />
             <span>Job<em>Pilot</em></span>
           </div>
 
@@ -341,8 +341,8 @@ async function submitRegister() {
 
 .hero-logo {
   display: block;
-  border-radius: 11px;
-  box-shadow: 0 10px 22px -10px rgba(0, 0, 0, 0.55);
+  width: 36px;
+  height: 36px;
 }
 
 .hero-brand-name {
@@ -511,7 +511,9 @@ async function submitRegister() {
 }
 
 .mobile-brand img {
-  border-radius: 11px;
+  display: block;
+  width: 36px;
+  height: 36px;
 }
 
 .auth-heading {

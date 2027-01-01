@@ -1,14 +1,18 @@
 @echo off
 setlocal
 
-set "JAVA_HOME=D:\develop\Java\jdk-21"
-set "PATH=%JAVA_HOME%\bin;%PATH%"
-
-if not exist "%JAVA_HOME%\bin\java.exe" (
-    echo Java 21 was not found at %JAVA_HOME% >&2
+if defined JOBPILOT_JAVA_HOME set "JAVA_HOME=%JOBPILOT_JAVA_HOME%"
+if not defined JAVA_HOME (
+    echo Set JOBPILOT_JAVA_HOME to your JDK 21 directory, then run this script again. >&2
     pause
     exit /b 1
 )
+if not exist "%JAVA_HOME%\bin\java.exe" (
+    echo Set JOBPILOT_JAVA_HOME to your JDK 21 directory, then run this script again. >&2
+    pause
+    exit /b 1
+)
+set "PATH=%JAVA_HOME%\bin;%PATH%"
 
 rem No argument: clean then start the Spring Boot app. With arguments: clean + pass them through.
 if "%~1"=="" (
