@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { Delete, Refresh, RefreshLeft, Upload } from '@element-plus/icons-vue'
 import {
   createDocument,
   deleteDocument,
@@ -9,23 +8,34 @@ import {
   reindexDocument,
   type KbDocument,
 } from '@/api/knowledge'
+import { useMediaQuery } from '@/composables/useMediaQuery'
+
+/** 窄屏把表格换成卡片列表：列太多时横向滚动不如一卡一条清楚 */
+const isNarrow = useMediaQuery('(max-width: 720px)')
 
 const docs = ref<KbDocument[]>([])
 const loading = ref(false)
 const statusFilter = ref('')
 
-const STATUS_TAG: Record<string, 'success' | 'warning' | 'info' | 'danger'> = {
-  READY: 'success',
-  PROCESSING: 'warning',
-  PENDING: 'info',
+const STATUS_LABEL: Record<string, string> = {
+  READY: '已就绪',
+  PROCESSING: '索引中',
+  PENDING: '待索引',
+  FAILED: '失败',
+}
+/** 状态圆点颜色：索引完成偏绿、失败偏红、索引中偏蓝、排队中保持中性 */
+const STATUS_TONE: Record<string, 'ok' | 'accent' | 'danger' | ''> = {
+  READY: 'ok',
+  PROCESSING: 'accent',
+  PENDING: '',
   FAILED: 'danger',
 }
 const STATUS_OPTIONS = [
   { value: '', label: '全部状态' },
-  { value: 'READY', label: 'READY' },
-  { value: 'PROCESSING', label: 'PROCESSING' },
-  { value: 'PENDING', label: 'PENDING' },
-  { value: 'FAILED', label: 'FAILED' },
+  { value: 'READY', label: '已就绪' },
+  { value: 'PROCESSING', label: '索引中' },
+  { value: 'PENDING', label: '待索引' },
+  { value: 'FAILED', label: '失败' },
 ]
 const DOC_TYPE_LABEL: Record<string, string> = {
   MARKDOWN: 'Markdown',
@@ -140,10 +150,9 @@ async function remove(row: KbDocument) {
 </script>
 
 <template>
-  <div class="kb-page page-shell">
+  <div class="page">
     <div class="page-head">
       <div class="page-head-main">
-        <div class="page-eyebrow">KNOWLEDGE BASE</div>
         <h1 class="page-title">知识库</h1>
         <p class="page-desc">把简历、JD 与面经导入这里，Agent 会在问答、匹配与面试中按需检索。</p>
       </div>
@@ -156,55 +165,107 @@ async function remove(row: KbDocument) {
             :label="opt.label"
           />
         </el-select>
-        <el-button :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>
-        <el-button type="primary" :icon="Upload" @click="openImport">导入文档</el-button>
+        <el-button :loading="loading" @click="load()">刷新</el-button>
+        <el-button type="primary" @click="openImport">导入文档</el-button>
       </div>
     </div>
 
-    <el-card class="panel-card kb">
-      <el-table v-loading="loading" :data="docs" border>
-        <el-table-column label="名称" prop="name" min-width="190" show-overflow-tooltip />
-        <el-table-column label="类型" width="110">
-          <template #default="{ row }">
-            <span class="doc-type">{{ DOC_TYPE_LABEL[row.docType] ?? row.docType }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="130">
-          <template #default="{ row }">
-            <el-tag :type="STATUS_TAG[row.status] ?? 'info'" size="small">{{ row.status }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="Chunk" width="90">
-          <template #default="{ row }">{{ row.chunkCount ?? '—' }}</template>
-        </el-table-column>
-        <el-table-column label="导入时间" width="170">
-          <template #default="{ row }">{{ fmtTime(row.createdAt) }}</template>
-        </el-table-column>
-        <el-table-column label="失败原因" min-width="160" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span v-if="row.status === 'FAILED'" class="err">{{ row.errorMessage || '—' }}</span>
-            <span v-else class="muted">—</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="160" fixed="right">
-          <template #default="{ row }">
+    <ul v-if="isNarrow" v-loading="loading" class="cards">
+      <li v-for="doc in docs" :key="doc.id" class="card">
+        <div class="card-head">
+          <span class="card-title">{{ doc.name }}</span>
+          <span class="status" :class="STATUS_TONE[doc.status] ?? ''">
+            {{ STATUS_LABEL[doc.status] ?? doc.status }}
+          </span>
+        </div>
+        <dl class="card-meta">
+          <div>
+            <dt>类型</dt>
+            <dd>{{ DOC_TYPE_LABEL[doc.docType] ?? doc.docType }}</dd>
+          </div>
+          <div>
+            <dt>片段数</dt>
+            <dd>{{ doc.chunkCount ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt>导入时间</dt>
+            <dd>{{ fmtTime(doc.createdAt) }}</dd>
+          </div>
+          <div v-if="doc.status === 'FAILED'">
+            <dt>失败原因</dt>
+            <dd class="fail-text">{{ doc.errorMessage || '—' }}</dd>
+          </div>
+        </dl>
+        <div class="card-foot">
+          <el-button
+            link
+            type="primary"
+            :disabled="doc.status === 'PENDING' || doc.status === 'PROCESSING'"
+            @click="reindex(doc)"
+          >
+            重建
+          </el-button>
+          <el-button link type="danger" @click="remove(doc)">删除</el-button>
+        </div>
+      </li>
+    </ul>
+    <p v-if="isNarrow && !loading && docs.length === 0" class="empty">
+      还没有文档，点右上角「导入文档」粘贴一份简历或 JD
+    </p>
+
+    <el-table
+      v-if="!isNarrow"
+      v-loading="loading"
+      :data="docs"
+      empty-text="还没有文档，点右上角「导入文档」粘贴一份简历或 JD"
+    >
+      <el-table-column label="名称" min-width="190" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span class="cell-strong">{{ row.name }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="类型" width="110">
+        <template #default="{ row }">{{ DOC_TYPE_LABEL[row.docType] ?? row.docType }}</template>
+      </el-table-column>
+      <el-table-column label="状态" width="120">
+        <template #default="{ row }">
+          <span class="status" :class="STATUS_TONE[row.status] ?? ''">
+            {{ STATUS_LABEL[row.status] ?? row.status }}
+          </span>
+        </template>
+      </el-table-column>
+      <el-table-column label="片段数" width="90" align="right">
+        <template #default="{ row }">
+          <span class="num">{{ row.chunkCount ?? '—' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="导入时间" width="180">
+        <template #default="{ row }">
+          <span class="num">{{ fmtTime(row.createdAt) }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="失败原因" min-width="160" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span v-if="row.status === 'FAILED'" class="fail-text">{{ row.errorMessage || '—' }}</span>
+          <span v-else class="muted">—</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="130" fixed="right">
+        <template #default="{ row }">
+          <div class="row-actions">
             <el-button
-              text
+              link
               type="primary"
-              :icon="RefreshLeft"
               :disabled="row.status === 'PENDING' || row.status === 'PROCESSING'"
               @click="reindex(rowAsDoc(row))"
             >
               重建
             </el-button>
-            <el-button text type="danger" :icon="Delete" @click="remove(rowAsDoc(row))">删除</el-button>
-          </template>
-        </el-table-column>
-        <template #empty>
-          <el-empty description="还没有文档，点右上角「导入文档」粘贴一份简历或 JD" />
+            <el-button link type="danger" @click="remove(rowAsDoc(row))">删除</el-button>
+          </div>
         </template>
-      </el-table>
-    </el-card>
+      </el-table-column>
+    </el-table>
 
     <el-dialog v-model="importVisible" title="导入文档" width="560px">
       <el-form ref="importRef" :model="importForm" :rules="importRules" label-position="top">
@@ -235,32 +296,17 @@ async function remove(row: KbDocument) {
 </template>
 
 <style scoped>
-.kb {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.kb :deep(.el-card__body) {
-  padding: 20px 22px 22px;
-}
-
 .status-filter {
-  width: 150px;
+  width: 132px;
 }
 
-.doc-type {
-  color: #475569;
-  font-weight: 500;
-}
-
-.err {
-  color: #e11d48;
+.fail-text {
+  color: var(--danger);
   font-size: 12.5px;
 }
 
-.muted {
-  color: #94a3b8;
+:deep(.el-radio-group) {
+  flex-wrap: wrap;
+  row-gap: 6px;
 }
 </style>

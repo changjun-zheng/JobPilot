@@ -1,78 +1,148 @@
 <script setup lang="ts">
-import { useRoute, useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
-import { useAdminAuthStore } from '@/stores/auth'
+import { ref } from 'vue'
+import AdminNav from '@/components/AdminNav.vue'
 
-const route = useRoute()
-const router = useRouter()
-const auth = useAdminAuthStore()
-
-const navItems = [
-  { index: '/companies', label: '公司与岗位' },
-  { index: '/documents', label: '平台面经' },
-]
-
-async function logout() {
-  try {
-    await ElMessageBox.confirm('确定退出管理后台？', '提示', { type: 'warning' })
-  } catch {
-    return // 用户取消
-  }
-  // 管理令牌无服务端撤销（无黑名单，见设计草案：多管理员与操作留痕后置）——清本地即可
-  auth.clear()
-  router.push({ name: 'login' })
-}
+const drawerOpen = ref(false)
 </script>
 
 <template>
-  <el-container class="layout">
-    <el-header class="layout-header">
-      <div class="brand">
-        <span class="brand-name">JobPilot <span class="brand-accent">管理后台</span></span>
-      </div>
-      <el-menu :default-active="route.path" mode="horizontal" router :ellipsis="false" class="nav">
-        <el-menu-item v-for="item in navItems" :key="item.index" :index="item.index">
-          {{ item.label }}
-        </el-menu-item>
-      </el-menu>
-      <el-button text @click="logout">退出</el-button>
-    </el-header>
+  <div class="shell">
+    <aside class="sidebar">
+      <AdminNav />
+    </aside>
 
-    <el-main class="layout-main">
-      <router-view />
-    </el-main>
-  </el-container>
+    <header class="mobile-bar">
+      <div class="mobile-brand">
+        <img src="/brand/favicon-64x64.png" alt="" width="26" height="26" />
+        <span>Job<b>Pilot</b></span>
+        <span class="admin-tag">管理后台</span>
+      </div>
+      <button type="button" class="menu-btn" @click="drawerOpen = true">菜单</button>
+    </header>
+
+    <main class="main">
+      <div class="sheet">
+        <router-view />
+      </div>
+    </main>
+
+    <el-drawer v-model="drawerOpen" direction="ltr" size="256px" :with-header="false">
+      <AdminNav @navigate="drawerOpen = false" />
+    </el-drawer>
+  </div>
 </template>
 
 <style scoped>
-.layout {
+.shell {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
   height: 100vh;
+  background: var(--bg);
 }
-.layout-header {
+
+.sidebar {
+  min-height: 0;
+  padding: 14px 12px;
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+}
+
+.main {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px 8px 8px 0;
+}
+
+.sheet {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  overflow-y: auto;
+}
+
+.mobile-bar {
+  display: none;
+}
+
+.mobile-brand {
   display: flex;
   align-items: center;
-  gap: 24px;
-  background: #fff;
-  border-bottom: 1px solid #e6e9f0;
+  gap: 8px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
 }
-.brand-name {
-  font-weight: 700;
-  font-size: 18px;
-  letter-spacing: -0.01em;
-  color: #0f1115;
+
+.mobile-brand img {
+  display: block;
 }
-.brand-accent {
-  color: #d97706; /* 管理端用暖色，与用户端的蓝区分开 */
+
+.mobile-brand b {
+  color: var(--accent);
+  font-weight: 600;
 }
-.nav {
-  flex: 1;
-  border-bottom: none;
+
+.admin-tag {
+  padding: 2px 6px;
+  border: 1px solid #ecd9b8;
+  border-radius: 5px;
+  background: #fdf7ec;
+  color: #a15c07;
+  font-size: 11px;
+  font-weight: 500;
 }
-.layout-main {
-  flex: 1;
-  min-height: 0;
-  flex-direction: column;
-  padding: 24px;
-  overflow-y: auto;
+
+.menu-btn {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.menu-btn:hover {
+  background: var(--surface-2);
+}
+
+@media (max-width: 900px) {
+  .shell {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    min-height: 100vh;
+  }
+
+  .sidebar {
+    display: none;
+  }
+
+  .mobile-bar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  .main {
+    flex: 1;
+    padding: 0;
+  }
+
+  .sheet {
+    border: none;
+    border-radius: 0;
+  }
 }
 </style>

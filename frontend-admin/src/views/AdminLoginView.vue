@@ -40,12 +40,14 @@ async function submit() {
 </script>
 
 <template>
-  <div class="login-wrap">
-    <el-card class="login-card">
-      <div class="brand">
-        <span class="brand-name">JobPilot <span class="brand-accent">管理后台</span></span>
+  <div class="auth">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <img src="/brand/favicon-64x64.png" alt="" width="40" height="40" />
+        <span>Job<b>Pilot</b></span>
+        <span class="admin-tag">管理后台</span>
       </div>
-      <p class="sub">平台内容维护 · 公司与面经</p>
+      <p class="auth-tagline">平台内容维护 · 公司与面经</p>
 
       <el-form
         ref="formRef"
@@ -55,11 +57,12 @@ async function submit() {
         @submit.prevent="submit"
       >
         <el-form-item label="管理员账号" prop="username">
-          <el-input v-model="form.username" placeholder="管理员账号" autocomplete="username" />
+          <el-input v-model="form.username" size="large" placeholder="管理员账号" autocomplete="username" />
         </el-form-item>
         <el-form-item label="密码" prop="password">
           <el-input
             v-model="form.password"
+            size="large"
             type="password"
             show-password
             placeholder="请输入密码"
@@ -67,58 +70,89 @@ async function submit() {
             @keyup.enter="submit"
           />
         </el-form-item>
-        <el-button type="warning" class="submit-btn" :loading="submitting" @click="submit">
+        <el-button type="primary" size="large" class="submit" :loading="submitting" @click="submit">
           登录
         </el-button>
       </el-form>
 
-      <p class="hint">
+      <p class="auth-note">
         管理面需后端配置 <code>JOBPILOT_ADMIN_*</code> 环境变量后启用；未配置时登录不可用。
       </p>
-    </el-card>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.login-wrap {
-  min-height: 100vh;
+.auth {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  min-height: 100vh;
+  padding: 32px 16px;
+  background: var(--bg);
 }
-.login-card {
+
+.auth-card {
   width: 100%;
-  max-width: 400px;
+  max-width: 380px;
+  padding: 30px 30px 26px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
 }
-.brand {
-  text-align: center;
-  margin-bottom: 4px;
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
 }
-.brand-name {
-  font-weight: 700;
-  font-size: 22px;
-  color: #0f1115;
+
+.auth-brand img {
+  display: block;
 }
-.brand-accent {
-  color: #d97706;
+
+.auth-brand b {
+  color: var(--accent);
+  font-weight: 600;
 }
-.sub {
-  text-align: center;
-  color: #5b6472;
-  font-size: 13px;
-  margin: 4px 0 20px;
-}
-.submit-btn {
-  width: 100%;
-}
-.hint {
-  margin: 16px 0 0;
+
+.admin-tag {
+  margin-left: 2px;
+  padding: 3px 8px;
+  border: 1px solid #ecd9b8;
+  border-radius: 6px;
+  background: #fdf7ec;
+  color: #a15c07;
   font-size: 12px;
-  color: #94a3b8;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.auth-tagline {
+  margin: 8px 0 22px;
+  color: var(--text-2);
+  font-size: 13.5px;
+}
+
+.submit {
+  width: 100%;
+  height: 40px;
+  margin-top: 4px;
+}
+
+.auth-note {
+  margin-top: 16px;
+  color: var(--text-3);
+  font-size: 12px;
   line-height: 1.7;
 }
-.hint code {
-  font-family: Consolas, monospace;
+
+.auth-note code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
 }
 </style>

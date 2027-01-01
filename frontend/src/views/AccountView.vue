@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { getUsageSummary, type UsageSummary } from '@/api/usage'
 import { exportMyData } from '@/api/export'
@@ -33,8 +32,9 @@ const quotaPercent = computed(() => {
 
 const quotaSummary = computed(() => {
   const q = quota.value
-  if (!q?.dailyLimit) return '今日 token 配额：已关闭上限（不限量）'
-  return `今日 token 配额：已用 ${q.usedTokens.toLocaleString('zh-CN')} / ${q.dailyLimit.toLocaleString('zh-CN')}，剩余 ${q.remainingTokens.toLocaleString('zh-CN')}`
+  if (!q?.dailyLimit) return '未设置每日上限'
+  if (q.exceeded) return '已超出上限，Agent 对话会返回 429；每日 0 点重置'
+  return `剩余 ${q.remainingTokens.toLocaleString('zh-CN')}，每日 0 点重置`
 })
 
 /** 0 显示成「—」：区分「这一维度不产生该项」与「有数值」。不写 0 免得误导 */
@@ -88,10 +88,9 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="account page-shell">
+  <div class="page">
     <div class="page-head">
       <div class="page-head-main">
-        <div class="page-eyebrow">ACCOUNT &amp; USAGE</div>
         <h1 class="page-title">账号</h1>
         <p class="page-desc">查看用量与 token 配额，管理并导出属于你的求职数据。</p>
       </div>
@@ -106,73 +105,62 @@ onMounted(load)
           unlink-panels
           @change="load"
         />
-        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+        <el-button :loading="loading" @click="load">刷新</el-button>
       </div>
     </div>
 
-    <div class="metric-grid">
-      <div class="metric-card blue">
-        <span class="metric-icon">▤</span>
-        <div class="metric-main">
-          <span class="metric-label">文档数</span>
-          <strong>{{ summary?.storage.documents ?? 0 }}</strong>
-          <span class="metric-sub">知识库文档</span>
-        </div>
+    <div class="stats">
+      <div class="stat">
+        <span class="stat-label">文档数</span>
+        <strong class="stat-value num">{{ (summary?.storage.documents ?? 0).toLocaleString('zh-CN') }}</strong>
+        <span class="stat-sub">知识库文档</span>
       </div>
-      <div class="metric-card indigo">
-        <span class="metric-icon">Σ</span>
-        <div class="metric-main">
-          <span class="metric-label">正文字符数</span>
-          <strong>{{ (summary?.storage.chars ?? 0).toLocaleString('zh-CN') }}</strong>
-          <span class="metric-sub">已导入正文规模</span>
-        </div>
+      <div class="stat">
+        <span class="stat-label">正文字符数</span>
+        <strong class="stat-value num">{{ (summary?.storage.chars ?? 0).toLocaleString('zh-CN') }}</strong>
+        <span class="stat-sub">已导入正文规模</span>
       </div>
-      <div class="metric-card quota-card" :class="{ exceeded: quota?.exceeded }">
-        <div class="quota-top">
-          <span class="metric-icon">⚡</span>
-          <div class="metric-main">
-            <span class="metric-label">今日 token 配额</span>
-            <strong v-if="quota?.dailyLimit">
-              {{ quota.usedTokens.toLocaleString('zh-CN') }}
-              <small>/ {{ quota.dailyLimit.toLocaleString('zh-CN') }}</small>
-            </strong>
-            <strong v-else>不限量</strong>
-          </div>
-          <span class="quota-pct">{{ quotaPercent }}%</span>
-        </div>
-        <div class="quota-bar" aria-hidden="true">
+      <div class="stat stat-quota" :class="{ exceeded: quota?.exceeded }">
+        <span class="stat-label">今日 token 配额</span>
+        <strong v-if="quota?.dailyLimit" class="stat-value num">
+          {{ quota.usedTokens.toLocaleString('zh-CN') }}
+          <small>/ {{ quota.dailyLimit.toLocaleString('zh-CN') }}</small>
+        </strong>
+        <strong v-else class="stat-value">不限量</strong>
+        <div
+          class="quota-bar"
+          role="progressbar"
+          aria-label="今日 token 配额使用率"
+          :aria-valuenow="quotaPercent"
+          aria-valuemin="0"
+          aria-valuemax="100"
+        >
           <span :style="{ width: `${quotaPercent}%` }"></span>
         </div>
-        <p class="quota-note">{{ quotaSummary }}。每日 0 点重置；超出上限后 Agent 对话返回 429。</p>
+        <span class="stat-sub">{{ quotaSummary }}</span>
       </div>
     </div>
 
-    <el-card class="panel-card">
-      <template #header>
-        <div class="card-head">
-          <span>用量明细</span>
-          <span class="card-sub">按维度与场景拆分</span>
-        </div>
-      </template>
-
-      <el-table v-loading="loading" :data="summary?.dimensions ?? []" border>
+    <section>
+      <h2 class="section-title">用量明细</h2>
+      <el-table v-loading="loading" :data="summary?.dimensions ?? []" empty-text="所选区间内没有计量记录">
         <el-table-column type="expand">
           <template #default="{ row }">
             <div class="scenarios">
-              <el-table v-if="row.scenarios.length" :data="row.scenarios" size="small" border>
+              <el-table v-if="row.scenarios.length" :data="row.scenarios" size="small">
                 <el-table-column label="场景">
                   <template #default="{ row: sc }">{{ SCEN_LABEL[sc.scenario] ?? sc.scenario }}</template>
                 </el-table-column>
-                <el-table-column label="调用">
+                <el-table-column label="调用" align="right">
                   <template #default="{ row: sc }">{{ fmt(sc.calls) }}</template>
                 </el-table-column>
-                <el-table-column label="字符数">
+                <el-table-column label="字符数" align="right">
                   <template #default="{ row: sc }">{{ fmt(sc.chars) }}</template>
                 </el-table-column>
-                <el-table-column label="输入 token">
+                <el-table-column label="输入 token" align="right">
                   <template #default="{ row: sc }">{{ fmt(sc.promptTokens) }}</template>
                 </el-table-column>
-                <el-table-column label="输出 token">
+                <el-table-column label="输出 token" align="right">
                   <template #default="{ row: sc }">{{ fmt(sc.completionTokens) }}</template>
                 </el-table-column>
               </el-table>
@@ -180,70 +168,57 @@ onMounted(load)
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="维度">
-          <template #default="{ row }">{{ DIM_LABEL[row.dimension] ?? row.dimension }}</template>
+        <el-table-column label="维度" min-width="130">
+          <template #default="{ row }">
+            <span class="cell-strong">{{ DIM_LABEL[row.dimension] ?? row.dimension }}</span>
+          </template>
         </el-table-column>
-        <el-table-column label="调用次数">
+        <el-table-column label="调用次数" align="right">
           <template #default="{ row }">{{ fmt(row.calls) }}</template>
         </el-table-column>
-        <el-table-column label="字符数">
+        <el-table-column label="字符数" align="right">
           <template #default="{ row }">{{ fmt(row.chars) }}</template>
         </el-table-column>
-        <el-table-column label="输入 token">
+        <el-table-column label="输入 token" align="right">
           <template #default="{ row }">{{ fmt(row.promptTokens) }}</template>
         </el-table-column>
-        <el-table-column label="输出 token">
+        <el-table-column label="输出 token" align="right">
           <template #default="{ row }">{{ fmt(row.completionTokens) }}</template>
         </el-table-column>
-        <el-table-column label="迭代 / 工具">
+        <el-table-column label="迭代 / 工具" align="right">
           <template #default="{ row }">{{ fmt(row.iterations) }} / {{ fmt(row.toolCalls) }}</template>
         </el-table-column>
-        <el-table-column label="token 缺失">
+        <el-table-column label="token 缺失" align="right">
           <template #default="{ row }">
-            <el-tag v-if="row.tokenUnavailable" type="warning" size="small">
-              {{ row.tokenUnavailable }}
-            </el-tag>
+            <span v-if="row.tokenUnavailable" class="status warn num">{{ row.tokenUnavailable }}</span>
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
       </el-table>
+      <p class="note table-note">
+        本地模型零成本但仍计量（切换云端时口径不变）；「token 缺失」表示供应商未返回，不做估算。
+      </p>
+    </section>
 
-      <el-alert
-        class="note"
-        type="info"
-        :closable="false"
-        show-icon
-        title="本地模型零成本但仍计量（切换云端时口径不变）；「token 缺失」表示供应商未返回，不做估算。"
-      />
-    </el-card>
-
-    <el-card class="panel-card">
-      <template #header>
-        <div class="card-head">
-          <span>数据管理</span>
-          <span class="card-sub">导出或清理你的个人数据</span>
-        </div>
-      </template>
-      <div class="data-actions">
-        <div class="data-item">
-          <span class="data-icon">⇩</span>
+    <section>
+      <h2 class="section-title">数据管理</h2>
+      <div class="data-list">
+        <div class="data-row">
           <div class="data-copy">
             <strong>导出我的数据</strong>
             <span>导出为 JSON 文件（投递、长期记忆、会话与消息）</span>
           </div>
           <el-button :loading="exporting" @click="exportData">导出我的数据</el-button>
         </div>
-        <div class="data-divider"></div>
-        <div class="data-item danger">
-          <span class="data-icon">!</span>
+        <div class="data-row">
           <div class="data-copy">
             <strong>注销账号</strong>
-            <span>注销账号待实现；完成后将删除账号及全部个人数据。</span>
+            <span>功能待实现；完成后将删除账号及全部个人数据。</span>
           </div>
           <el-button disabled type="danger" plain>注销账号</el-button>
         </div>
       </div>
-    </el-card>
+    </section>
   </div>
 </template>
 
@@ -252,244 +227,142 @@ onMounted(load)
   max-width: 280px;
 }
 
-.metric-grid {
+/* 统计块：单容器 + 1px 间隙分隔，不做彩色卡片 */
+.stats {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.55fr);
-  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.7fr);
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--border);
 }
 
-.metric-card {
+.stat {
   display: flex;
-  align-items: flex-start;
-  gap: 13px;
+  flex-direction: column;
+  gap: 6px;
   padding: 18px 20px;
-  border: 1px solid rgba(226, 232, 240, 0.88);
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 18px 44px -30px rgba(30, 64, 175, 0.25);
+  background: var(--surface);
 }
 
-.metric-icon {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  flex-shrink: 0;
-  border-radius: 12px;
-  font-size: 17px;
-  font-weight: 700;
+.stat-label {
+  color: var(--text-2);
+  font-size: 12.5px;
 }
 
-.metric-card.blue .metric-icon {
-  background: #eff6ff;
-  color: #2563eb;
-}
-
-.metric-card.indigo .metric-icon {
-  background: #eef2ff;
-  color: #4f46e5;
-}
-
-.metric-card.quota-card .metric-icon {
-  background: linear-gradient(145deg, #eff6ff, #eef2ff);
-  color: #2563eb;
-}
-
-.metric-main {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.metric-label {
-  color: #64748b;
-  font-size: 12px;
+.stat-value {
+  color: var(--text);
+  font-size: 24px;
   font-weight: 600;
-}
-
-.metric-main strong {
-  margin-top: 4px;
-  color: #0f172a;
-  font-size: 25px;
-  font-weight: 800;
   line-height: 1.15;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
 }
 
-.metric-main strong small {
-  color: #94a3b8;
+.stat-value small {
+  color: var(--text-3);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
-.metric-sub {
-  margin-top: 4px;
-  color: #94a3b8;
-  font-size: 11.5px;
-}
-
-.quota-card {
-  flex-direction: column;
-  gap: 11px;
-}
-
-.quota-top {
-  display: flex;
-  align-items: flex-start;
-  gap: 13px;
-  width: 100%;
-}
-
-.quota-pct {
-  margin-left: auto;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: #eff6ff;
-  color: #1d4ed8;
+.stat-sub {
+  color: var(--text-3);
   font-size: 12px;
-  font-weight: 700;
+  line-height: 1.5;
 }
 
 .quota-bar {
-  width: 100%;
-  height: 8px;
+  height: 4px;
+  margin-top: 2px;
   overflow: hidden;
-  border-radius: 999px;
-  background: #e8eef7;
+  border-radius: 2px;
+  background: var(--surface-3);
 }
 
 .quota-bar span {
   display: block;
   height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #2563eb, #38bdf8);
-  transition: width 0.35s ease;
+  border-radius: 2px;
+  background: var(--text);
+  transition: width 0.3s ease;
 }
 
-.quota-card.exceeded .quota-pct {
-  background: #fef2f2;
-  color: #dc2626;
-}
-
-.quota-card.exceeded .quota-bar span {
-  background: linear-gradient(90deg, #f97316, #ef4444);
-}
-
-.quota-note {
-  margin: 0;
-  color: #64748b;
-  font-size: 11.5px;
-  line-height: 1.55;
-}
-
-.card-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.card-sub {
-  color: #94a3b8;
-  font-size: 12px;
-  font-weight: 500;
+.stat-quota.exceeded .quota-bar span {
+  background: var(--danger);
 }
 
 .scenarios {
-  padding: 8px 16px 12px;
+  padding: 6px 16px 12px;
 }
 
-.note {
-  margin-top: 14px;
+.table-note {
+  margin-top: 12px;
 }
 
-.data-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
+.data-list {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
 }
 
-.data-item {
+.data-row {
   display: flex;
   align-items: center;
-  gap: 13px;
-  padding: 4px 0;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
 }
 
-.data-icon {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  flex-shrink: 0;
-  border-radius: 11px;
-  background: #eff6ff;
-  color: #2563eb;
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.data-item.danger .data-icon {
-  background: #fff1f2;
-  color: #e11d48;
+.data-row + .data-row {
+  border-top: 1px solid var(--border);
 }
 
 .data-copy {
-  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
   min-width: 0;
 }
 
 .data-copy strong {
-  display: block;
-  color: #0f172a;
+  color: var(--text);
   font-size: 13.5px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .data-copy span {
-  display: block;
-  margin-top: 2px;
-  color: #64748b;
-  font-size: 12px;
+  color: var(--text-2);
+  font-size: 12.5px;
   line-height: 1.5;
 }
 
-.data-divider {
-  height: 1px;
-  margin: 14px 0;
-  background: #eef2f7;
-}
-
-.muted {
-  color: #94a3b8;
-  font-size: 13px;
-}
-
 @media (max-width: 1080px) {
-  .metric-grid {
+  .stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .quota-card {
+
+  .stat-quota {
     grid-column: span 2;
   }
 }
 
 @media (max-width: 640px) {
-  .metric-grid {
+  .stats {
     grid-template-columns: 1fr;
   }
-  .quota-card {
+
+  .stat-quota {
     grid-column: span 1;
   }
-  .data-item {
-    flex-wrap: wrap;
-  }
-  .data-copy {
-    flex-basis: calc(100% - 56px);
-  }
+
   .date-range {
     max-width: 100%;
     width: 100%;
+  }
+
+  .data-row {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }
 </style>

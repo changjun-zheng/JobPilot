@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh } from '@element-plus/icons-vue'
 import {
   approveDraft,
   getApproval,
@@ -10,6 +9,10 @@ import {
   type ApprovalDetail,
   type ApprovalSummary,
 } from '@/api/agent'
+import { useMediaQuery } from '@/composables/useMediaQuery'
+
+/** 窄屏把表格换成卡片列表：列太多时横向滚动不如一卡一条清楚 */
+const isNarrow = useMediaQuery('(max-width: 720px)')
 
 const STATUS_LABEL: Record<string, string> = {
   PENDING: '待审批',
@@ -17,11 +20,12 @@ const STATUS_LABEL: Record<string, string> = {
   PARTIALLY_APPROVED: '部分通过',
   REJECTED: '已拒绝',
 }
-const STATUS_TAG: Record<string, 'warning' | 'success' | 'info' | 'danger'> = {
-  PENDING: 'warning',
-  APPROVED: 'success',
-  PARTIALLY_APPROVED: 'success',
-  REJECTED: 'info',
+/** 状态圆点颜色：待审批偏暖、已通过偏绿、其余保持中性 */
+const STATUS_TONE: Record<string, 'ok' | 'warn' | ''> = {
+  PENDING: 'warn',
+  APPROVED: 'ok',
+  PARTIALLY_APPROVED: 'ok',
+  REJECTED: '',
 }
 const TOOL_LABEL: Record<string, string> = {
   memory_candidate_create: '长期记忆候选',
@@ -137,92 +141,107 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="approvals page-shell">
+  <div class="page">
     <div class="page-head">
       <div class="page-head-main">
-        <div class="page-eyebrow">HUMAN IN THE LOOP</div>
         <h1 class="page-title">审批中心</h1>
         <p class="page-desc">需要你确认的写入操作会集中出现在这里，通过后才会真正执行。</p>
       </div>
       <div class="page-actions">
-        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+        <el-button :loading="loading" @click="load">刷新</el-button>
       </div>
     </div>
 
-    <el-card class="panel-card">
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        title="Agent 的写入类操作会先落草稿，必须经你审批才会执行；重复审批幂等，不会重复写入。"
-        class="tip"
-      />
+    <p class="strip">写入类操作会先落草稿，经你审批才会执行；重复审批不会重复写入。</p>
 
-      <el-table v-loading="loading" :data="rows" border empty-text="暂无审批草稿">
-        <el-table-column label="工具" min-width="190">
-          <template #default="{ row }">
-            <div class="tool-name">{{ toolLabel(row.toolName) }}</div>
-            <div class="mono">{{ row.toolName }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="120">
-          <template #default="{ row }">
-            <el-tag :type="STATUS_TAG[row.status] ?? 'info'">{{ statusLabel(row.status) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="创建时间" width="190">
-          <template #default="{ row }">{{ row.createdAt ?? '—' }}</template>
-        </el-table-column>
-        <el-table-column label="结果引用" min-width="160">
-          <template #default="{ row }">
-            <span class="mono">{{ row.resultRef ?? '—' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="140" fixed="right">
-          <template #default="{ row }">
-            <el-button size="small" @click="openDetail(row.draftId as string)">
-              {{ row.status === 'PENDING' ? '去审批' : '查看' }}
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
+    <ul v-if="isNarrow" v-loading="loading" class="cards">
+      <li v-for="row in rows" :key="row.draftId" class="card">
+        <div class="card-head">
+          <span class="card-title">{{ toolLabel(row.toolName) }}</span>
+          <span class="status" :class="STATUS_TONE[row.status] ?? ''">{{ statusLabel(row.status) }}</span>
+        </div>
+        <p class="card-sub mono">{{ row.toolName }}</p>
+        <dl class="card-meta">
+          <div>
+            <dt>创建时间</dt>
+            <dd>{{ row.createdAt ?? '—' }}</dd>
+          </div>
+          <div v-if="row.resultRef">
+            <dt>结果引用</dt>
+            <dd class="mono">{{ row.resultRef }}</dd>
+          </div>
+        </dl>
+        <div class="card-foot">
+          <el-button link type="primary" @click="openDetail(row.draftId)">
+            {{ row.status === 'PENDING' ? '去审批' : '查看' }}
+          </el-button>
+        </div>
+      </li>
+    </ul>
+    <p v-if="isNarrow && !loading && rows.length === 0" class="empty">暂无审批草稿</p>
+
+    <el-table v-if="!isNarrow" v-loading="loading" :data="rows" empty-text="暂无审批草稿">
+      <el-table-column label="工具" min-width="200">
+        <template #default="{ row }">
+          <div class="cell-strong">{{ toolLabel(row.toolName) }}</div>
+          <div class="mono">{{ row.toolName }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" width="130">
+        <template #default="{ row }">
+          <span class="status" :class="STATUS_TONE[row.status] ?? ''">{{ statusLabel(row.status) }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="创建时间" width="190">
+        <template #default="{ row }">
+          <span class="num">{{ row.createdAt ?? '—' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="结果引用" min-width="160">
+        <template #default="{ row }">
+          <span class="mono">{{ row.resultRef ?? '—' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="110" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="openDetail(row.draftId as string)">
+            {{ row.status === 'PENDING' ? '去审批' : '查看' }}
+          </el-button>
+        </template>
+      </el-table-column>
+    </el-table>
 
     <el-dialog v-model="dialogVisible" title="审批详情" width="680px">
       <div v-loading="detailLoading" class="detail">
         <template v-if="detail">
-          <div class="detail-meta">
-            <div class="meta-row">
-              <span class="meta-label">草稿</span>
-              <span class="mono">{{ detail.draftId }}</span>
-            </div>
-            <div class="meta-row">
-              <span class="meta-label">工具</span>
-              <span>{{ toolLabel(detail.toolName) }}（{{ detail.toolName }}）</span>
-            </div>
-            <div class="meta-row">
-              <span class="meta-label">状态</span>
-              <el-tag :type="STATUS_TAG[detail.status] ?? 'info'" size="small">{{ statusLabel(detail.status) }}</el-tag>
-            </div>
-            <div v-if="detail.resultRef" class="meta-row">
-              <span class="meta-label">结果引用</span>
-              <span class="mono">{{ detail.resultRef }}</span>
-            </div>
-            <div v-if="detail.writtenMemoryIds.length" class="meta-row">
-              <span class="meta-label">已写入记忆</span>
-              <span>{{ detail.writtenMemoryIds.length }} 条</span>
-            </div>
-          </div>
+          <dl class="kv">
+            <dt>草稿</dt>
+            <dd class="mono">{{ detail.draftId }}</dd>
+            <dt>工具</dt>
+            <dd>{{ toolLabel(detail.toolName) }}（{{ detail.toolName }}）</dd>
+            <dt>状态</dt>
+            <dd>
+              <span class="status" :class="STATUS_TONE[detail.status] ?? ''">{{ statusLabel(detail.status) }}</span>
+            </dd>
+            <template v-if="detail.resultRef">
+              <dt>结果引用</dt>
+              <dd class="mono">{{ detail.resultRef }}</dd>
+            </template>
+            <template v-if="detail.writtenMemoryIds.length">
+              <dt>已写入记忆</dt>
+              <dd>{{ detail.writtenMemoryIds.length }} 条</dd>
+            </template>
+          </dl>
 
           <template v-if="detail.candidates.length">
             <div class="section-title">候选内容（可部分勾选，默认全选）</div>
-            <el-checkbox-group v-model="selectedCandidateIds" :disabled="detail.status !== 'PENDING'">
+            <el-checkbox-group v-model="selectedCandidateIds" :disabled="detail.status !== 'PENDING'" class="candidates">
               <div v-for="c in detail.candidates" :key="c.candidateId" class="candidate">
                 <el-checkbox :value="c.candidateId" />
                 <div class="candidate-body">
                   <div class="candidate-head">
-                    <el-tag size="small">{{ c.type }}</el-tag>
-                    <span v-if="c.confidence != null" class="muted">置信度 {{ c.confidence }}</span>
+                    <span class="candidate-type">{{ c.type }}</span>
+                    <span v-if="c.confidence != null" class="muted num">置信度 {{ c.confidence }}</span>
                   </div>
                   <div class="candidate-content">{{ c.content }}</div>
                   <div v-if="c.note" class="muted">{{ c.note }}</div>
@@ -230,11 +249,9 @@ onMounted(load)
               </div>
             </el-checkbox-group>
           </template>
-          <el-empty
-            v-else-if="detail.status === 'PENDING'"
-            description="该草稿没有候选清单，审批通过将直接执行写入"
-            :image-size="60"
-          />
+          <p v-else-if="detail.status === 'PENDING'" class="note">
+            该草稿没有候选清单，审批通过将直接执行写入。
+          </p>
         </template>
       </div>
       <template #footer>
@@ -249,83 +266,60 @@ onMounted(load)
 </template>
 
 <style scoped>
-.tip {
-  margin-bottom: 16px;
-}
-.tool-name {
-  color: #0f172a;
-  font-weight: 600;
-}
-.mono {
-  color: #64748b;
-  font-family: Consolas, monospace;
-  font-size: 12px;
-  word-break: break-all;
-}
 .detail {
   min-height: 120px;
 }
-.detail-meta {
-  display: grid;
-  gap: 8px;
-  padding: 14px 16px;
-  border: 1px solid #e8eef6;
-  border-radius: 12px;
-  background: #f8fafc;
-}
-.meta-row {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  color: #334155;
-  font-size: 13px;
-}
-.meta-label {
-  width: 72px;
-  flex-shrink: 0;
-  color: #94a3b8;
-  font-weight: 600;
-}
+
 .section-title {
-  margin: 18px 0 10px;
-  color: #0f172a;
-  font-size: 14px;
-  font-weight: 700;
+  margin-top: 22px;
 }
+
+.candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
 .candidate {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  margin-bottom: 9px;
-  padding: 12px 13px;
-  border: 1px solid #e8eef6;
-  border-radius: 12px;
-  background: #fff;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
-.candidate:hover {
-  border-color: #bfdbfe;
-  box-shadow: 0 8px 20px -18px rgba(37, 99, 235, 0.4);
+
+.candidate :deep(.el-checkbox) {
+  height: 22px;
+  margin-right: 0;
 }
+
 .candidate-body {
-  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   min-width: 0;
 }
+
 .candidate-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 5px;
+  gap: 10px;
+  font-size: 12px;
 }
+
+.candidate-type {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
 .candidate-content {
-  color: #1e293b;
-  font-size: 14px;
+  color: var(--text);
+  font-size: 13.5px;
   line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
-}
-.muted {
-  color: #64748b;
-  font-size: 12px;
 }
 </style>

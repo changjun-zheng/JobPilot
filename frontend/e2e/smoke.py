@@ -39,7 +39,7 @@ with sync_playwright() as p:
 
     page.goto(BASE + "/login", wait_until="networkidle")
     page.wait_for_function(
-        "() => { const img = document.querySelector('.hero-logo'); return !!img && img.complete && img.naturalWidth > 0; }"
+        "() => { const img = document.querySelector('.auth-brand img'); return !!img && img.complete && img.naturalWidth > 0; }"
     )
     favicon_links = page.eval_on_selector_all(
         "link[rel='icon']",
@@ -51,7 +51,7 @@ with sync_playwright() as p:
         favicon_status[link["href"]] = resp.status
     report["favicon_links"] = favicon_links
     report["favicon_status"] = favicon_status
-    report["hero_logo_loaded"] = page.locator(".hero-logo").evaluate(
+    report["login_brand_loaded"] = page.locator(".auth-brand img").evaluate(
         "img => ({ src: img.getAttribute('src'), naturalWidth: img.naturalWidth })"
     )
     if not favicon_links or any(status != 200 for status in favicon_status.values()):
@@ -61,17 +61,25 @@ with sync_playwright() as p:
     page.locator("input[placeholder='you@example.com']:visible").fill(email)
     page.locator("input[placeholder='至少 8 位']:visible").fill(password)
     page.locator("input[placeholder='再次输入密码']:visible").fill(password)
-    page.locator(".el-tab-pane:visible .consent .el-checkbox__input").click()
-    page.locator(".el-tab-pane:visible button:has-text('注册并登录')").click()
+    page.locator(".consent .el-checkbox__input").click()
+    page.get_by_role("button", name="注册并登录").click()
     page.wait_for_url("**/chat", timeout=15000)
     page.wait_for_timeout(1000)
     page.wait_for_function(
-        "() => { const img = document.querySelector('.brand-mark'); return !!img && img.complete && img.naturalWidth > 0; }"
+        "() => { const img = document.querySelector('.sidebar .brand-mark'); return !!img && img.complete && img.naturalWidth > 0; }"
     )
-    report["topbar_brand_loaded"] = page.locator(".brand-mark").evaluate(
+    report["sidebar_brand_loaded"] = page.locator(".sidebar .brand-mark").evaluate(
         "img => ({ src: img.getAttribute('src'), naturalWidth: img.naturalWidth })"
     )
     report["registered"] = email
+
+    # 侧栏导航：点文字链接能跳到对应页面，且当前项有选中态
+    page.locator(".sidebar").get_by_role("link", name="审批中心").click()
+    page.wait_for_url("**/approvals", timeout=10000)
+    active_nav = page.locator(".sidebar .nav-item.active").inner_text().strip()
+    report["sidebar_active_after_click"] = active_nav
+    if active_nav != "审批中心":
+        raise AssertionError(f"侧栏选中态不对：{active_nav}")
 
     for path, name in [
         ("/chat", "对话"), ("/approvals", "审批中心"), ("/applications", "投递看板"),
@@ -139,12 +147,24 @@ with sync_playwright() as p:
     if any(v > 2 for v in mobile_overflow.values()):
         raise AssertionError(f"移动端出现横向溢出：{mobile_overflow}")
 
+    # 移动端：顶栏「菜单」打开抽屉，抽屉内可导航，且跳转后自动关闭
+    page.goto(BASE + "/chat", wait_until="networkidle")
+    page.get_by_role("button", name="菜单").click()
+    drawer = page.locator(".el-drawer:visible")
+    drawer.get_by_role("link", name="投递看板").click()
+    page.wait_for_url("**/applications", timeout=10000)
+    page.wait_for_timeout(500)
+    report["mobile_drawer_closed"] = page.locator(".el-drawer:visible").count() == 0
+    if not report["mobile_drawer_closed"]:
+        raise AssertionError("移动端抽屉导航后没有自动关闭")
+    page.screenshot(path=str(OUT / "06-mobile-applications.png"), full_page=True)
+
     mobile_login = browser.new_page(viewport={"width": 390, "height": 844})
     mobile_login.goto(BASE + "/login", wait_until="networkidle")
     mobile_login.wait_for_function(
-        "() => { const img = document.querySelector('.mobile-brand img'); return !!img && img.complete && img.naturalWidth > 0; }"
+        "() => { const img = document.querySelector('.auth-brand img'); return !!img && img.complete && img.naturalWidth > 0; }"
     )
-    report["mobile_login_brand_loaded"] = mobile_login.locator(".mobile-brand img").evaluate(
+    report["mobile_login_brand_loaded"] = mobile_login.locator(".auth-brand img").evaluate(
         "img => ({ src: img.getAttribute('src'), naturalWidth: img.naturalWidth })"
     )
     mobile_login.screenshot(path=str(OUT / "01-login-mobile.png"))

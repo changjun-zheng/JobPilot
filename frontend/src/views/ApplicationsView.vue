@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Refresh } from '@element-plus/icons-vue'
 import {
   createApplication,
   deleteApplication,
@@ -12,6 +11,10 @@ import {
   type ApplicationStatus,
   type JobApplication,
 } from '@/api/application'
+import { useMediaQuery } from '@/composables/useMediaQuery'
+
+/** 窄屏把表格换成卡片列表：列太多时横向滚动不如一卡一条清楚 */
+const isNarrow = useMediaQuery('(max-width: 720px)')
 
 const STATUSES: ApplicationStatus[] = [
   'WISHLIST',
@@ -31,14 +34,15 @@ const STATUS_LABEL: Record<ApplicationStatus, string> = {
   REJECTED: '被拒',
   WITHDRAWN: '已撤回',
 }
-const STATUS_TAG: Record<ApplicationStatus, 'info' | 'primary' | 'warning' | 'success' | 'danger'> = {
-  WISHLIST: 'info',
-  APPLIED: 'primary',
-  SCREENING: 'warning',
-  INTERVIEWING: 'warning',
-  OFFER: 'success',
+/** 状态圆点颜色：推进中的用蓝/暖色，终态用绿/红，其余保持中性 */
+const STATUS_TONE: Record<ApplicationStatus, 'accent' | 'warn' | 'ok' | 'danger' | ''> = {
+  WISHLIST: '',
+  APPLIED: 'accent',
+  SCREENING: 'warn',
+  INTERVIEWING: 'warn',
+  OFFER: 'ok',
   REJECTED: 'danger',
-  WITHDRAWN: 'info',
+  WITHDRAWN: '',
 }
 
 const rows = ref<JobApplication[]>([])
@@ -81,6 +85,12 @@ async function load() {
 
 function pickStatus(status: ApplicationStatus) {
   filterStatus.value = filterStatus.value === status ? '' : status
+  void load()
+}
+
+function clearFilter() {
+  if (!filterStatus.value) return
+  filterStatus.value = ''
   void load()
 }
 
@@ -175,60 +185,124 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="applications page-shell">
+  <div class="page">
     <div class="page-head">
       <div class="page-head-main">
-        <div class="page-eyebrow">APPLICATION TRACKER</div>
         <h1 class="page-title">投递看板</h1>
         <p class="page-desc">集中记录每一次投递，从「想投」到「Offer」一眼看清进度。</p>
       </div>
       <div class="page-actions">
-        <el-select v-model="filterStatus" clearable placeholder="按状态筛选" style="width: 150px" @change="load">
-          <el-option v-for="s in STATUSES" :key="s" :label="STATUS_LABEL[s]" :value="s" />
-        </el-select>
-        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-        <el-button type="primary" :icon="Plus" @click="openCreate">新增投递</el-button>
+        <el-button :loading="loading" @click="load">刷新</el-button>
+        <el-button type="primary" @click="openCreate">新增投递</el-button>
       </div>
     </div>
 
-    <el-card class="panel-card">
-      <div class="stats">
-        <button
-          v-for="c in statCards"
-          :key="c.status"
-          type="button"
-          class="stat"
-          :class="[`status-${c.status.toLowerCase()}`, { active: filterStatus === c.status }]"
-          @click="pickStatus(c.status)"
-        >
-          <span class="stat-top"><i class="stat-dot" aria-hidden="true"></i>{{ STATUS_LABEL[c.status] }}</span>
-          <span class="stat-count">{{ c.count }}</span>
-        </button>
-      </div>
+    <div class="summary" role="group" aria-label="按状态筛选">
+      <button
+        type="button"
+        class="summary-item"
+        :class="{ active: !filterStatus }"
+        :aria-pressed="!filterStatus"
+        @click="clearFilter"
+      >
+        <span class="summary-label">全部</span>
+        <span class="summary-count num">{{ stats.total }}</span>
+      </button>
+      <button
+        v-for="c in statCards"
+        :key="c.status"
+        type="button"
+        class="summary-item"
+        :class="{ active: filterStatus === c.status }"
+        :aria-pressed="filterStatus === c.status"
+        @click="pickStatus(c.status)"
+      >
+        <span class="summary-label">{{ STATUS_LABEL[c.status] }}</span>
+        <span class="summary-count num">{{ c.count }}</span>
+      </button>
+    </div>
 
-      <el-table v-loading="loading" :data="rows" border empty-text="还没有投递记录，先新增一条吧">
-        <el-table-column prop="company" label="公司" min-width="150" />
-        <el-table-column prop="position" label="岗位" min-width="170" />
-        <el-table-column label="状态" width="130">
-          <template #default="{ row }">
-            <el-tag :type="STATUS_TAG[row.status as ApplicationStatus] ?? 'info'">
-              {{ STATUS_LABEL[row.status as ApplicationStatus] ?? row.status }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="投递日期" width="120">
-          <template #default="{ row }">{{ row.appliedAt ?? '—' }}</template>
-        </el-table-column>
-        <el-table-column label="来源" width="120">
-          <template #default="{ row }">{{ row.source || '—' }}</template>
-        </el-table-column>
-        <el-table-column label="备注" min-width="180" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.notes || '—' }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="230" fixed="right">
-          <template #default="{ row }">
-            <el-dropdown trigger="click" @command="(s: ApplicationStatus) => changeStatus(row as JobApplication, s)">
-              <el-button size="small">改状态</el-button>
+    <ul v-if="isNarrow" v-loading="loading" class="cards">
+      <li v-for="row in rows" :key="row.id" class="card">
+        <div class="card-head">
+          <span class="card-title">{{ row.company }}</span>
+          <span class="status" :class="STATUS_TONE[row.status as ApplicationStatus] ?? ''">
+            {{ STATUS_LABEL[row.status as ApplicationStatus] ?? row.status }}
+          </span>
+        </div>
+        <p class="card-sub">{{ row.position }}</p>
+        <dl v-if="row.appliedAt || row.source || row.notes" class="card-meta">
+          <div v-if="row.appliedAt">
+            <dt>投递日期</dt>
+            <dd>{{ row.appliedAt }}</dd>
+          </div>
+          <div v-if="row.source">
+            <dt>来源</dt>
+            <dd>{{ row.source }}</dd>
+          </div>
+          <div v-if="row.notes">
+            <dt>备注</dt>
+            <dd>{{ row.notes }}</dd>
+          </div>
+        </dl>
+        <div class="card-foot">
+          <el-dropdown
+            trigger="click"
+            @command="(s: ApplicationStatus) => changeStatus(row as JobApplication, s)"
+          >
+            <el-button link type="primary">改状态</el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item v-for="s in STATUSES" :key="s" :command="s">
+                  {{ STATUS_LABEL[s] }}
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <el-button link type="primary" @click="openEdit(row as JobApplication)">编辑</el-button>
+          <el-button link type="danger" @click="remove(row as JobApplication)">删除</el-button>
+        </div>
+      </li>
+    </ul>
+    <p v-if="isNarrow && !loading && rows.length === 0" class="empty">还没有投递记录，先新增一条吧</p>
+
+    <el-table v-if="!isNarrow" v-loading="loading" :data="rows" empty-text="还没有投递记录，先新增一条吧">
+      <el-table-column label="公司" min-width="150">
+        <template #default="{ row }">
+          <span class="cell-strong">{{ row.company }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column prop="position" label="岗位" min-width="170" />
+      <el-table-column label="状态" width="130">
+        <template #default="{ row }">
+          <span class="status" :class="STATUS_TONE[row.status as ApplicationStatus] ?? ''">
+            {{ STATUS_LABEL[row.status as ApplicationStatus] ?? row.status }}
+          </span>
+        </template>
+      </el-table-column>
+      <el-table-column label="投递日期" width="120">
+        <template #default="{ row }">
+          <span class="num">{{ row.appliedAt ?? '—' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="来源" width="120">
+        <template #default="{ row }">
+          <span :class="{ muted: !row.source }">{{ row.source || '—' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="备注" min-width="180" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span :class="{ muted: !row.notes }">{{ row.notes || '—' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="190" fixed="right">
+        <template #default="{ row }">
+          <div class="row-actions">
+            <el-dropdown
+              trigger="click"
+              @command="(s: ApplicationStatus) => changeStatus(row as JobApplication, s)"
+            >
+              <el-button link type="primary">改状态</el-button>
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item v-for="s in STATUSES" :key="s" :command="s">
@@ -237,15 +311,15 @@ onMounted(load)
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
-            <el-button size="small" class="gap" @click="openEdit(row as JobApplication)">编辑</el-button>
-            <el-button size="small" type="danger" text @click="remove(row as JobApplication)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
+            <el-button link type="primary" @click="openEdit(row as JobApplication)">编辑</el-button>
+            <el-button link type="danger" @click="remove(row as JobApplication)">删除</el-button>
+          </div>
+        </template>
+      </el-table-column>
+    </el-table>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px">
-      <el-form label-width="84px">
+      <el-form label-position="top" class="form-grid">
         <el-form-item label="公司" required>
           <el-input v-model="form.company" maxlength="120" placeholder="如：字节跳动" />
         </el-form-item>
@@ -266,7 +340,7 @@ onMounted(load)
         <el-form-item label="JD 文档 ID">
           <el-input v-model="form.jdDocumentId" placeholder="知识库文档 ID（可选）" />
         </el-form-item>
-        <el-form-item label="备注">
+        <el-form-item label="备注" class="span-2">
           <el-input v-model="form.notes" type="textarea" :rows="3" resize="none" maxlength="1000" show-word-limit />
         </el-form-item>
       </el-form>
@@ -279,88 +353,82 @@ onMounted(load)
 </template>
 
 <style scoped>
-.stats {
+/* 汇总条：单一容器内用 1px 间隙画出分隔线，点哪一格就按哪个状态筛 */
+.summary {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 18px;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--border);
 }
 
-.stat {
-  --tone: #64748b;
-  --tone-soft: #f1f5f9;
+.summary-item {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
   gap: 6px;
-  padding: 12px 14px;
-  border: 1px solid #e8eef6;
-  border-radius: 14px;
-  background: #fbfdff;
-  font-family: inherit;
+  padding: 14px 16px;
+  border: none;
+  background: var(--surface);
   text-align: left;
   cursor: pointer;
-  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+  transition: background-color 0.12s ease;
 }
 
-.stat:hover {
-  border-color: var(--tone);
-  background: #fff;
-  transform: translateY(-1px);
+.summary-item:hover {
+  background: var(--surface-2);
 }
 
-.stat.active {
-  border-color: var(--tone);
-  background: #fff;
-  box-shadow: 0 10px 20px -16px var(--tone), 0 0 0 3px color-mix(in srgb, var(--tone) 10%, transparent);
+.summary-item.active {
+  background: var(--surface-3);
 }
 
-.stat-top {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: #64748b;
-  font-size: 12px;
+.summary-label {
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.summary-item.active .summary-label {
+  color: var(--text);
   font-weight: 600;
 }
 
-.stat-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--tone);
-  box-shadow: 0 0 0 3px var(--tone-soft);
-}
-
-.stat-count {
-  color: #0f172a;
-  font-size: 24px;
-  font-weight: 800;
+.summary-count {
+  color: var(--text);
+  font-size: 22px;
+  font-weight: 600;
   line-height: 1.1;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
 }
 
-.status-wishlist { --tone: #64748b; --tone-soft: #e2e8f0; }
-.status-applied { --tone: #2563eb; --tone-soft: #dbeafe; }
-.status-screening { --tone: #d97706; --tone-soft: #fef3c7; }
-.status-interviewing { --tone: #7c3aed; --tone-soft: #ede9fe; }
-.status-offer { --tone: #059669; --tone-soft: #d1fae5; }
-.status-rejected { --tone: #e11d48; --tone-soft: #ffe4e6; }
-.status-withdrawn { --tone: #94a3b8; --tone-soft: #e2e8f0; }
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 20px;
+}
 
-.gap {
-  margin-left: 6px;
+.span-2 {
+  grid-column: span 2;
 }
 
 @media (max-width: 1080px) {
-  .stats {
+  .summary {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 640px) {
-  .stats {
+@media (max-width: 560px) {
+  .summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .span-2 {
+    grid-column: span 1;
   }
 }
 </style>

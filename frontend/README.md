@@ -18,21 +18,30 @@ pnpm build      # vue-tsc 类型检查 + 生产构建到 dist/
 pnpm preview    # 预览构建产物
 ```
 
-开发期 `vite.config.ts` 把 `/api` 代理到后端 `http://localhost:8080`，前端代码统一写 `/api/v1/...`，不关心端口与跨域。
+开发期 `vite.config.ts` 把 `/api` 代理到后端 `http://localhost:8080`（可用环境变量 `VITE_PROXY_TARGET` 改目标端口），前端代码统一写 `/api/v1/...`，不关心端口与跨域。
 
 ## 目录
 
 ```
 src/
-├── main.ts            应用入口：pinia + router + Element Plus
-├── App.vue            根组件（仅 router-view）
-├── router/index.ts    路由表 + 未登录守卫
-├── stores/auth.ts     登录态（token 存 localStorage）
-├── api/http.ts        axios 实例 + 拦截器（JWT / 解包 / 401）
-├── layouts/           带顶栏的应用外壳
-└── views/             页面（对话 / 知识库 / 账号 / 登录）
+├── main.ts              应用入口：pinia + router + Element Plus + 字体
+├── App.vue              根组件（仅 router-view）
+├── router/index.ts      路由表 + 未登录守卫
+├── stores/auth.ts       登录态（token 存 localStorage）
+├── api/http.ts          axios 实例 + 拦截器（JWT / 解包 / 401）
+├── style.css            视觉系统：设计 token、页面骨架原子类、Element Plus 覆盖
+├── layouts/AppLayout.vue 应用外壳（左侧栏；≤900px 换成顶栏 + 抽屉）
+├── components/SideNav.vue 侧栏导航（分组文字链接 + 账号 / 退出）
+├── composables/useMediaQuery.ts 窄屏结构切换
+└── views/               页面：登录 / 对话 / 审批中心 / 投递看板 / 求职画像 / 面试模拟 / 知识库 / 账号
 ```
+
+## 界面与验证
+
+- 视觉取向：安静的工作台——暖灰底 + 墨色主操作，品牌蓝只用于链接、选中态与焦点；细边框优先于阴影，不用渐变、发光、毛玻璃和表情符号。改样式先动 `src/style.css` 里的 token。
+- 响应式：≤900px 侧栏换成顶栏 + 抽屉；≤720px 表格换成卡片列表。
+- `e2e/smoke.py`：Playwright 冒烟（需后端可访问），用环境变量 `JOBPILOT_FE_URL`、`JOBPILOT_BROWSER_PATH`、`JOBPILOT_E2E_SHOTS` 指定前端地址、浏览器路径与截图目录。
 
 ## 当前状态
 
-已就绪：路由 + 未登录守卫、状态、axios 封装、应用外壳，以及四个页面——**登录闭环**（注册 / 登录 → `/auth` → 存 token）、**对话页**（会话列表 + 消息区 + 输入；流式接口 `/agent/run/stream` 用 `fetch + ReadableStream` 消费 `start/delta/step/done/error` 命名 SSE 事件：delta 打字机、step 实时更新工具步骤、done 收尾刷新会话列表、error 展示文案；同步 `/agent/run` 与 `/conversations` 仍可用）、**知识库页**（文档列表 + 导入 + 状态轮询 + 重建 / 删除，接 `/knowledge/documents`）、**账号设置页**（用量展示，接 `/usage/summary`）。以上均已用真实后端 curl 验证过契约。
+已就绪：路由 + 未登录守卫、状态、axios 封装、应用外壳，以及八个页面——**登录**（注册 / 登录 → `/auth` → 存 token）、**对话**（会话列表 + 消息区 + 输入；流式接口 `/agent/run/stream` 用 `fetch + ReadableStream` 消费 `start/delta/step/done/error` 命名 SSE 事件：delta 打字机、step 实时更新工具步骤、done 收尾刷新会话列表、error 展示文案；同步 `/agent/run` 与 `/conversations` 仍可用）、**审批中心**（待审批草稿：通过 / 拒绝 / 部分勾选）、**投递看板**（投递增删改 + 状态汇总）、**求职画像**、**面试模拟**（多轮追问 + 评估报告）、**知识库**（文档列表 + 导入 + 状态轮询 + 重建 / 删除）、**账号**（用量与配额 + 数据导出）。以上均已用真实后端验证过契约。

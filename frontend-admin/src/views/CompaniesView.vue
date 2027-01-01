@@ -2,7 +2,9 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as adminApi from '@/api/admin'
+import { useMediaQuery } from '@/composables/useMediaQuery'
 
+const isNarrow = useMediaQuery('(max-width: 720px)')
 const loading = ref(false)
 const companies = ref<adminApi.AdminCompany[]>([])
 const positions = ref<adminApi.AdminPosition[]>([])
@@ -120,59 +122,101 @@ const rowAsCompany = (row: unknown) => row as adminApi.AdminCompany
 
 <template>
   <div class="page">
-    <el-card class="panel">
-      <template #header>
-        <div class="head">
-          <span>公司与岗位</span>
-          <el-button type="primary" @click="openCreate">新建公司</el-button>
-        </div>
-      </template>
+    <div class="page-head">
+      <div class="page-head-main">
+        <h1 class="page-title">公司与岗位</h1>
+        <p class="page-desc">维护用户端可见的公司目录与面试难度档位。岗位字典当前共 {{ positions.length }} 条。</p>
+      </div>
+      <div class="page-actions">
+        <el-button :loading="loading" @click="load">刷新</el-button>
+        <el-button type="primary" @click="openCreate">新建公司</el-button>
+      </div>
+    </div>
 
-      <el-table v-loading="loading" :data="companies" border>
-        <el-table-column label="公司" prop="name" min-width="160" />
-        <el-table-column label="难度档位" width="150">
-          <template #default="{ row }">{{ tierLabel(row.tier) }}</template>
-        </el-table-column>
-        <el-table-column label="行业" prop="industry" width="140">
-          <template #default="{ row }">{{ row.industry ?? '—' }}</template>
-        </el-table-column>
-        <el-table-column label="标签" prop="tags" min-width="120">
-          <template #default="{ row }">{{ row.tags ?? '—' }}</template>
-        </el-table-column>
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'" size="small">
-              {{ row.status === 'ACTIVE' ? '在架' : '已下架' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
-          <template #default="{ row }">
+    <ul v-if="isNarrow" class="cards">
+      <li v-for="c in companies" :key="c.id" class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-title">{{ c.name }}</div>
+            <div class="card-sub">{{ tierLabel(c.tier) }}</div>
+          </div>
+          <span class="status" :class="c.status === 'ACTIVE' ? 'ok' : ''">
+            {{ c.status === 'ACTIVE' ? '在架' : '已下架' }}
+          </span>
+        </div>
+        <dl class="card-meta">
+          <div>
+            <dt>行业</dt>
+            <dd>{{ c.industry ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt>标签</dt>
+            <dd>{{ c.tags ?? '—' }}</dd>
+          </div>
+        </dl>
+        <div class="card-foot">
+          <el-button link type="primary" @click="openEdit(c)">编辑</el-button>
+          <el-button link :type="c.status === 'ACTIVE' ? 'danger' : 'primary'" @click="toggleStatus(c)">
+            {{ c.status === 'ACTIVE' ? '下架' : '上架' }}
+          </el-button>
+        </div>
+      </li>
+    </ul>
+
+    <el-table v-else v-loading="loading" :data="companies" empty-text="还没有公司，点右上角新建">
+      <el-table-column label="公司" min-width="160">
+        <template #default="{ row }">
+          <span class="cell-strong">{{ row.name }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="难度档位" width="150">
+        <template #default="{ row }">{{ tierLabel(row.tier) }}</template>
+      </el-table-column>
+      <el-table-column label="行业" width="140">
+        <template #default="{ row }">
+          <span :class="{ muted: !row.industry }">{{ row.industry ?? '—' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="标签" min-width="120">
+        <template #default="{ row }">
+          <span :class="{ muted: !row.tags }">{{ row.tags ?? '—' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" width="110">
+        <template #default="{ row }">
+          <span class="status" :class="row.status === 'ACTIVE' ? 'ok' : ''">
+            {{ row.status === 'ACTIVE' ? '在架' : '已下架' }}
+          </span>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="130" fixed="right">
+        <template #default="{ row }">
+          <div class="row-actions">
             <el-button link type="primary" @click="openEdit(rowAsCompany(row))">编辑</el-button>
-            <el-button link :type="row.status === 'ACTIVE' ? 'warning' : 'success'" @click="toggleStatus(rowAsCompany(row))">
+            <el-button
+              link
+              :type="row.status === 'ACTIVE' ? 'danger' : 'primary'"
+              @click="toggleStatus(rowAsCompany(row))"
+            >
               {{ row.status === 'ACTIVE' ? '下架' : '上架' }}
             </el-button>
-          </template>
-        </el-table-column>
-        <template #empty>
-          <el-empty description="还没有公司，点右上角新建" :image-size="60" />
+          </div>
         </template>
-      </el-table>
+      </el-table-column>
+    </el-table>
 
-      <p class="hint">
-        用户端只显示<b>在架</b>公司。公司×岗位的关联编辑界面不在本期（后端接口
-        <code>PUT /api/v1/admin/platform/companies/{id}/positions/{positionId}</code> 已具备）。
-      </p>
-      <p class="hint">岗位字典当前共 {{ positions.length }} 条。</p>
-    </el-card>
+    <p class="note">
+      用户端只显示在架公司。公司×岗位的关联编辑界面不在本期（后端接口
+      <code>PUT /api/v1/admin/platform/companies/{id}/positions/{positionId}</code> 已具备）。
+    </p>
 
-    <el-dialog v-model="dialogVisible" :title="isEditing ? '编辑公司' : '新建公司'" width="480">
-      <el-form label-width="90px">
+    <el-dialog v-model="dialogVisible" :title="isEditing ? '编辑公司' : '新建公司'" width="480px">
+      <el-form label-position="top">
         <el-form-item label="公司名" required>
           <el-input v-model="form.name" placeholder="如：字节跳动" />
         </el-form-item>
         <el-form-item label="难度档位" required>
-          <el-select v-model="form.tier" class="wfull">
+          <el-select v-model="form.tier" style="width: 100%">
             <el-option v-for="t in TIERS" :key="t.value" :value="t.value" :label="t.label" />
           </el-select>
         </el-form-item>
@@ -190,25 +234,3 @@ const rowAsCompany = (row: unknown) => row as adminApi.AdminCompany
     </el-dialog>
   </div>
 </template>
-
-<style scoped>
-.page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.wfull {
-  width: 100%;
-}
-.hint {
-  color: #94a3b8;
-  font-size: 12.5px;
-  margin: 12px 0 0;
-  line-height: 1.7;
-}
-</style>
