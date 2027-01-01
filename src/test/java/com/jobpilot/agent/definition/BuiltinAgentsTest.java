@@ -9,7 +9,7 @@ class BuiltinAgentsTest {
     private final AgentCatalogConfiguration catalog = new AgentCatalogConfiguration();
 
     @Test
-    void jobCopilotKeepsOriginalPromptContractAndAllowsNineTools() {
+    void jobCopilotKeepsOriginalPromptContractAndAllowsTenTools() {
         AgentDefinition def = catalog.jobCopilotDefinition();
 
         assertThat(def.id()).isEqualTo("job_copilot");
@@ -18,13 +18,15 @@ class BuiltinAgentsTest {
         assertThat(def.maxToolCalls()).isNull();
         assertThat(def.allowedTools()).containsExactlyInAnyOrder(
                 "application_create", "application_query", "application_stats", "application_update",
-                "delegate_to_agent", "job_description_analyze", "knowledge_search",
+                "delegate_to_agent", "job_description_analyze", "knowledge_search", "mcp_call",
                 "memory_candidate_create", "save_jd_analysis_to_kb");
-        // 原 9 条规则的关键句仍在，且追加了不可信内容规则与子 Agent 委托规则
+        // 原 9 条规则的关键句仍在，且追加了不可信内容规则、子 Agent 委托规则与 MCP 规则
         assertThat(def.systemPrompt())
                 .contains("必须先调用 knowledge_search")
                 .contains("知识库中没有找到相关依据")
                 .contains("delegate_to_agent")
+                .contains("mcp_call")
+                .contains("只读工具")
                 .contains("待审批草稿")
                 .contains("<untrusted_content");
     }

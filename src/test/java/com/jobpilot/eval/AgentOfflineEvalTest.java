@@ -134,7 +134,7 @@ class AgentOfflineEvalTest {
         return OfflineEvalSupport.score(category, results);
     }
 
-    /** 内置 9 工具目录快照（测试夹具，不启动 Spring 容器）。 */
+    /** 内置 10 工具目录快照（测试夹具，不启动 Spring 容器）。 */
     private static List<AgentTool> catalog() {
         return List.of(
                 evalTool("application_create", "记录一条新的求职投递",
@@ -151,6 +151,8 @@ class AgentOfflineEvalTest {
                         List.of("jd", "岗位要求", "职位描述", "分析岗位", "匹配度"), false),
                 evalTool("knowledge_search", "检索个人知识库与项目经历材料",
                         List.of("知识库", "简历", "项目经历", "经历", "材料", "检索"), true),
+                evalTool("mcp_call", "访问已配置的外部 MCP 服务中的只读工具",
+                        List.of("mcp", "外部工具", "外部服务", "只读工具", "工具列表", "插件"), false),
                 evalTool("memory_candidate_create", "记录长期偏好与复盘候选记忆",
                         List.of("记住", "偏好", "弱点", "复盘", "长期记忆", "候选记忆"), false),
                 evalTool("save_jd_analysis_to_kb", "把 JD 分析保存到知识库",

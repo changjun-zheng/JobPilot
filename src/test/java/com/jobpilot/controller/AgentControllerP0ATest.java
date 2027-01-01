@@ -59,7 +59,7 @@ class AgentControllerP0ATest {
                 .andExpect(jsonPath("$.data[0].id").value("interviewer"))
                 .andExpect(jsonPath("$.data[1].id").value("job_copilot"))
                 .andExpect(jsonPath("$.data[2].id").value("memory_curator"))
-                .andExpect(jsonPath("$.data[1].tools.length()").value(9))
+                .andExpect(jsonPath("$.data[1].tools.length()").value(10))
                 .andExpect(jsonPath("$.data[0].systemPrompt").doesNotExist());
     }
 
@@ -83,7 +83,7 @@ class AgentControllerP0ATest {
     }
 
     private AgentRegistry realRegistry() {
-        // 仅用于定义注册；构造真实 9 个工具需要的依赖太多，这里用 mock 工具名集合的极简方式：
+        // 仅用于定义注册；构造真实 10 个工具需要的依赖太多，这里用 mock 工具名集合的极简方式：
         // 直接复用内置定义，但把 AgentToolRegistry 用 Mockito 兜底 find 返回 not empty 太绕，
         // 改为实例化需要的 mock 工具。见下方 mock 工具注册表。
         return new AgentRegistry(List.of(
