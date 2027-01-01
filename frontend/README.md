@@ -35,4 +35,4 @@ src/
 
 ## 当前状态
 
-已就绪：路由 + 未登录守卫、状态、axios 封装、应用外壳，以及四个页面——**登录闭环**（注册 / 登录 → `/auth` → 存 token）、**对话页**（会话列表 + 消息区 + 输入，接 `/agent/run` 与 `/conversations`）、**知识库页**（文档列表 + 导入 + 状态轮询 + 重建 / 删除，接 `/knowledge/documents`）、**账号设置页**（用量展示，接 `/usage/summary`）。以上均已用真实后端 curl 验证过契约。
+已就绪：路由 + 未登录守卫、状态、axios 封装、应用外壳，以及四个页面——**登录闭环**（注册 / 登录 → `/auth` → 存 token）、**对话页**（会话列表 + 消息区 + 输入；流式接口 `/agent/run/stream` 用 `fetch + ReadableStream` 消费 `start/delta/step/done/error` 命名 SSE 事件：delta 打字机、step 实时更新工具步骤、done 收尾刷新会话列表、error 展示文案；同步 `/agent/run` 与 `/conversations` 仍可用）、**知识库页**（文档列表 + 导入 + 状态轮询 + 重建 / 删除，接 `/knowledge/documents`）、**账号设置页**（用量展示，接 `/usage/summary`）。以上均已用真实后端 curl 验证过契约。

@@ -2,7 +2,8 @@
 import { nextTick, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Plus, Promotion } from '@element-plus/icons-vue'
-import { runAgent } from '@/api/agent'
+import { streamAgent } from '@/api/agent'
+import type { AgentRunResult, AgentStep } from '@/api/agent'
 import {
   deleteConversation,
   getConversation,
@@ -96,6 +97,13 @@ async function removeConversation(id: string) {
   }
 }
 
+function patchItem(key: string, patch: Partial<ChatItem>) {
+  const idx = items.value.findIndex((i) => i.key === key)
+  if (idx >= 0) {
+    items.value[idx] = { ...items.value[idx]!, ...patch }
+  }
+}
+
 async function send() {
   const text = input.value.trim()
   if (!text || sending.value) return
@@ -107,28 +115,59 @@ async function send() {
   items.value.push({ key: pendingKey, role: 'ASSISTANT', content: '', pending: true })
   await scrollToBottom()
 
+  let streamed = ''
+  let streamedSteps: AgentStep[] = []
+  let gotDone = false
+
   try {
-    const result = await runAgent(text, activeId.value ?? undefined)
-    activeId.value = result.conversationId
-    const idx = items.value.findIndex((i) => i.key === pendingKey)
-    const answer: ChatItem = {
-      key: pendingKey,
-      role: 'ASSISTANT',
-      content: result.answer,
-      steps: result.steps,
-      draftIds: result.draftIds,
-    }
-    if (idx >= 0) {
-      items.value[idx] = answer
-    } else {
-      items.value.push(answer)
-    }
-    // 新建的会话需要出现在左侧列表里（标题由首条消息派生）
-    await loadConversations()
+    await streamAgent(text, activeId.value ?? undefined, {
+      onStart: (start) => {
+        if (start.conversationId) {
+          activeId.value = start.conversationId
+        }
+      },
+      onDelta: (chunk) => {
+        streamed += chunk
+        patchItem(pendingKey, { content: streamed })
+        void scrollToBottom()
+      },
+      onStep: (step) => {
+        streamedSteps = [...streamedSteps, step]
+        patchItem(pendingKey, { steps: streamedSteps })
+        void scrollToBottom()
+      },
+      onDone: (result: AgentRunResult) => {
+        gotDone = true
+        if (result.conversationId) {
+          activeId.value = result.conversationId
+        }
+        patchItem(pendingKey, {
+          content: result.answer || streamed,
+          steps: result.steps.length ? result.steps : streamedSteps,
+          draftIds: result.draftIds,
+          pending: false,
+        })
+        // done 后刷新左侧会话列表（新会话标题/更新时间来自服务端持久化结果）
+        void loadConversations()
+      },
+      onError: (err) => {
+        ElMessage.error(err.message || '生成失败，请稍后重试')
+        // 与同步路径一致：移除「正在输入」气泡，保留用户消息便于重试
+        items.value = items.value.filter((i) => i.key !== pendingKey)
+      },
+    })
   } catch {
-    // 拦截器已提示失败原因；移除「正在输入」气泡，让用户可重试
-    items.value = items.value.filter((i) => i.key !== pendingKey)
+    if (!gotDone) {
+      items.value = items.value.filter((i) => i.key !== pendingKey)
+    }
   } finally {
+    // 兜底：若流关闭但未收到 done，避免留下永久 pending 气泡
+    if (!gotDone) {
+      const stillPending = items.value.find((i) => i.key === pendingKey && i.pending)
+      if (stillPending) {
+        items.value = items.value.filter((i) => i.key !== pendingKey)
+      }
+    }
     sending.value = false
     await scrollToBottom()
   }
@@ -165,7 +204,8 @@ async function send() {
         <div v-for="item in items" :key="item.key" class="msg" :class="item.role.toLowerCase()">
           <div class="bubble">
             <template v-if="item.pending">
-              <span class="typing">正在思考…</span>
+              <span v-if="!item.content" class="typing">正在思考…</span>
+              <template v-else>{{ item.content }}<span class="stream-cursor">▍</span></template>
             </template>
             <template v-else>{{ item.content }}</template>
           </div>
@@ -320,6 +360,15 @@ async function send() {
 }
 .typing {
   color: #5b6472;
+}
+.stream-cursor {
+  color: #4f46e5;
+  animation: stream-blink 1s steps(2, start) infinite;
+}
+@keyframes stream-blink {
+  to {
+    visibility: hidden;
+  }
 }
 .steps {
   max-width: 78%;
