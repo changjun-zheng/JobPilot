@@ -1,5 +1,6 @@
 package com.jobpilot.agent;
 
+import com.jobpilot.agent.definition.AgentRegistry;
 import com.jobpilot.ai.AgentMessage;
 import com.jobpilot.ai.ChatCompletion;
 import com.jobpilot.ai.ChatPort;
@@ -65,9 +66,23 @@ class AgentRunnerTest {
     }
 
     private AgentRunner newRunner(int maxIterations, int maxToolCalls, int retry) {
+        return newRunner(registry, maxIterations, maxToolCalls, retry);
+    }
+
+    private AgentRunner newRunner(AgentToolRegistry toolRegistry, int maxIterations, int maxToolCalls, int retry) {
         AgentProperties props = new AgentProperties(maxIterations, maxToolCalls,
                 Duration.ofSeconds(2), retry, null, 0.2, 1024, "local");
-        return new AgentRunner(chatPort, registry, traceRecorder, usageRecorder, props);
+        return new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder, props,
+                registryAllowing(toolRegistry));
+    }
+
+    /** 测试用注册表：默认 job_copilot 允许传入工具列表里的全部工具名 */
+    private AgentRegistry registryAllowing(AgentToolRegistry toolRegistry, String... allowedTools) {
+        var definition = new com.jobpilot.agent.definition.AgentDefinition(
+                "job_copilot", "测试助手", "测试定义", "测试 system prompt",
+                allowedTools.length == 0 ? java.util.Set.of() : java.util.Set.of(allowedTools),
+                false, null, null);
+        return new AgentRegistry(List.of(definition), toolRegistry);
     }
 
     // ── 终止条件 ────────────────────────────────────────────────
@@ -87,9 +102,10 @@ class AgentRunnerTest {
     @Test
     void executesToolThenContinuesToFinalAnswer() {
         RecordingTool tool = new RecordingTool("knowledge_search", "搜到了证据");
-        runner = newRunner(5, 8, 1);
-        runner = new AgentRunner(chatPort, new AgentToolRegistry(List.of(tool)), traceRecorder, usageRecorder,
-                new AgentProperties(5, 8, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"));
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(tool));
+        runner = new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder,
+                new AgentProperties(5, 8, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"),
+                registryAllowing(toolRegistry, "knowledge_search"));
         when(chatPort.chat(any()))
                 .thenReturn(toolCallCompletion("call-1", "knowledge_search", "{}"))
                 .thenReturn(completion("最终答案", List.of()));
@@ -105,8 +121,10 @@ class AgentRunnerTest {
     @Test
     void stopsAtMaxIterationsWhenModelKeepsRequestingTools() {
         RecordingTool tool = new RecordingTool("loop", "还是调工具");
-        runner = new AgentRunner(chatPort, new AgentToolRegistry(List.of(tool)), traceRecorder, usageRecorder,
-                new AgentProperties(3, 100, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"));
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(tool));
+        runner = new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder,
+                new AgentProperties(3, 100, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"),
+                registryAllowing(toolRegistry, "loop"));
         when(chatPort.chat(any())).thenReturn(toolCallCompletion("c", "loop", "{}"));
 
         AgentRunner.RunResult result = runner.run(new AgentRunner.RunRequest("conv-1", "循环"));
@@ -119,8 +137,10 @@ class AgentRunnerTest {
     @Test
     void stopsWhenToolCallBudgetExhaustedAndSkipsTheRemainingTool() {
         RecordingTool tool = new RecordingTool("multi", "ok");
-        runner = new AgentRunner(chatPort, new AgentToolRegistry(List.of(tool)), traceRecorder, usageRecorder,
-                new AgentProperties(10, 2, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"));
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(tool));
+        runner = new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder,
+                new AgentProperties(10, 2, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"),
+                registryAllowing(toolRegistry, "multi"));
         // 模型一轮请求 3 个工具，但预算只有 2 → 第三个不得执行
         when(chatPort.chat(any())).thenReturn(new ChatCompletion("",
                 List.of(new ToolCall("c1", "multi", "{}"),
@@ -164,8 +184,10 @@ class AgentRunnerTest {
                 throw new IllegalStateException("数据库炸了");
             }
         };
-        runner = new AgentRunner(chatPort, new AgentToolRegistry(List.of(exploding)), traceRecorder, usageRecorder,
-                new AgentProperties(5, 8, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"));
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(exploding));
+        runner = new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder,
+                new AgentProperties(5, 8, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"),
+                registryAllowing(toolRegistry, "boom"));
         when(chatPort.chat(any()))
                 .thenReturn(toolCallCompletion("c1", "boom", "{}"))
                 .thenReturn(completion("我无法完成该操作", List.of()));
@@ -270,8 +292,10 @@ class AgentRunnerTest {
                         java.util.Map.of("draftId", "draft-123"));
             }
         };
-        runner = new AgentRunner(chatPort, new AgentToolRegistry(List.of(approvalTool)), traceRecorder, usageRecorder,
-                new AgentProperties(5, 8, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"));
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(approvalTool));
+        runner = new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder,
+                new AgentProperties(5, 8, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"),
+                registryAllowing(toolRegistry, "save_it"));
         when(chatPort.chat(any())).thenReturn(toolCallCompletion("c1", "save_it", "{}"));
 
         AgentRunner.RunResult result = runner.run(new AgentRunner.RunRequest("conv-1", "保存它"));
@@ -297,8 +321,10 @@ class AgentRunnerTest {
     @Test
     void toolReceivesTenantFromContextNotFromArguments() {
         RecordingTool tool = new RecordingTool("echo", "ok");
-        runner = new AgentRunner(chatPort, new AgentToolRegistry(List.of(tool)), traceRecorder, usageRecorder,
-                new AgentProperties(5, 8, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"));
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(tool));
+        runner = new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder,
+                new AgentProperties(5, 8, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"),
+                registryAllowing(toolRegistry, "echo"));
         // 模型在参数里塞了一个 userId，runner 注入的仍必须是认证上下文的租户
         when(chatPort.chat(any()))
                 .thenReturn(toolCallCompletion("c1", "echo", "{\"userId\":\"victim-tenant\"}"))
@@ -334,8 +360,10 @@ class AgentRunnerTest {
     @Test
     void contextCompactionKeepsTheSystemMessage() {
         RecordingTool tool = new RecordingTool("loop", "ok");
-        runner = new AgentRunner(chatPort, new AgentToolRegistry(List.of(tool)), traceRecorder, usageRecorder,
-                new AgentProperties(40, 100, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"));
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(tool));
+        runner = new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder,
+                new AgentProperties(40, 100, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"),
+                registryAllowing(toolRegistry, "loop"));
         when(chatPort.chat(any())).thenReturn(toolCallCompletion("c", "loop", "{}"));
 
         runner.run(new AgentRunner.RunRequest("conv-1", "循环"));
@@ -348,7 +376,84 @@ class AgentRunnerTest {
         assertThat(last.messages().size()).isLessThanOrEqualTo(60);
     }
 
+    // ── P0-a：定义驱动（prompt / 工具白名单 / 预算）──────────────
+
+    @Test
+    void definitionPromptAndWhitelistDriveTheModelRequest() {
+        RecordingTool allowed = new RecordingTool("knowledge_search", "证据");
+        RecordingTool other = new RecordingTool("memory_candidate_create", "ok");
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(allowed, other));
+        AgentRegistry agentRegistry = new AgentRegistry(List.of(
+                new com.jobpilot.agent.definition.AgentDefinition(
+                        "custom_agent", "自定义", "d", "你是一个定制助手。",
+                        java.util.Set.of("knowledge_search"), false, 2, 4)
+        ), toolRegistry);
+        runner = new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder,
+                new AgentProperties(9, 9, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"),
+                agentRegistry);
+        when(chatPort.chat(any())).thenReturn(completion("答", List.of()));
+
+        AgentRunner.RunResult result = runner.run(
+                new AgentRunner.RunRequest("custom_agent", "conv-1", "你好"));
+
+        ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(chatPort).chat(captor.capture());
+        assertThat(captor.getValue().messages().get(0).text()).isEqualTo("你是一个定制助手。");
+        assertThat(captor.getValue().tools()).extracting(ToolDefinition::name)
+                .containsExactly("knowledge_search");
+        assertThat(result.agentId()).isEqualTo("custom_agent");
+    }
+
+    @Test
+    void toolOutsideWhitelistIsNeverExecutedAndReturnsUnavailable() {
+        RecordingTool registered = new RecordingTool("secret_tool", "不该被调");
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(registered));
+        AgentRegistry agentRegistry = registryWithDefinition("job_copilot", toolRegistry);
+        runner = new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder,
+                new AgentProperties(5, 8, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"),
+                agentRegistry);
+        when(chatPort.chat(any()))
+                .thenReturn(toolCallCompletion("c1", "secret_tool", "{}"))
+                .thenReturn(completion("抱歉", List.of()));
+
+        AgentRunner.RunResult result = runner.run(new AgentRunner.RunRequest("conv-1", "调别的 Agent 工具"));
+
+        assertThat(registered.callCount.get()).isZero();
+        assertThat(result.steps()).anySatisfy(step -> {
+            assertThat(step.kind()).isEqualTo("tool");
+            assertThat(step.name()).isEqualTo("secret_tool");
+            assertThat(step.status()).isEqualTo("failed");
+        });
+    }
+
+    @Test
+    void definitionBudgetOverridesGlobalProperties() {
+        RecordingTool tool = new RecordingTool("loop", "still");
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(tool));
+        AgentRegistry agentRegistry = new AgentRegistry(List.of(
+                new com.jobpilot.agent.definition.AgentDefinition(
+                        "small_budget", "小预算", "d", "prompt",
+                        java.util.Set.of("loop"), false, 2, 10)
+        ), toolRegistry);
+        runner = new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder,
+                new AgentProperties(50, 100, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"),
+                agentRegistry);
+        when(chatPort.chat(any())).thenReturn(toolCallCompletion("c", "loop", "{}"));
+
+        AgentRunner.RunResult result = runner.run(
+                new AgentRunner.RunRequest("small_budget", "conv-1", "循环"));
+
+        assertThat(result.finishReason()).isEqualTo(FinishReason.BUDGET_EXHAUSTED);
+        assertThat(result.answer()).contains("最大迭代次数 2");
+        assertThat(tool.callCount.get()).isEqualTo(2);
+    }
+
     // ── helpers ────────────────────────────────────────────────
+
+    private AgentRegistry registryWithDefinition(String id, AgentToolRegistry toolRegistry) {
+        return new AgentRegistry(List.of(new com.jobpilot.agent.definition.AgentDefinition(
+                id, "测试", "d", "prompt", java.util.Set.of(), false, null, null)), toolRegistry);
+    }
 
     private ChatCompletion completion(String content, List<ToolCall> toolCalls) {
         return new ChatCompletion(content, toolCalls, FinishReason.STOP, null, "test", "test-model");

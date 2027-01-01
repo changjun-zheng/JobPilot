@@ -4,6 +4,7 @@ import com.jobpilot.agent.AgentChatService;
 import com.jobpilot.agent.AgentRunner;
 import com.jobpilot.agent.ApprovalDraftService;
 import com.jobpilot.agent.ApprovalExecutionService;
+import com.jobpilot.agent.definition.AgentDefinition;
 import com.jobpilot.common.ApiException;
 import com.jobpilot.common.ApiResponse;
 import com.jobpilot.common.ErrorCode;
@@ -59,8 +60,22 @@ public class AgentController {
     public record RunRequest(
             @NotBlank String message,
             /** 可选；为空时服务端新建会话 */
-            String conversationId
+            String conversationId,
+            /** 可选；首轮缺省 job_copilot，已有会话只允许空或与绑定相同 */
+            String agentId
     ) {
+        /** 旧 2 参构造器（兼容旧调用/测试） */
+        public RunRequest(String message, String conversationId) {
+            this(message, conversationId, null);
+        }
+    }
+
+    /** Agent 目录视图：不暴露 systemPrompt 原文 */
+    public record AgentView(String id, String displayName, String description, List<String> tools) {
+        static AgentView from(AgentDefinition definition) {
+            return new AgentView(definition.id(), definition.displayName(), definition.description(),
+                    definition.allowedTools().stream().sorted().toList());
+        }
     }
 
     public record StepView(int iteration, String kind, String name, long durationMs, String status, String summary) {
@@ -74,6 +89,8 @@ public class AgentController {
     public record RunResponse(
             String traceId,
             String conversationId,
+            /** 本轮实际使用的 Agent id（会话绑定值） */
+            String agentId,
             String answer,
             String finishReason,
             List<StepView> steps,
@@ -82,9 +99,9 @@ public class AgentController {
     ) {
 
         static RunResponse from(AgentRunner.RunResult result) {
-            return new RunResponse(result.traceId(), result.conversationId(), result.answer(),
-                    result.finishReason().name(), result.steps().stream().map(StepView::from).toList(),
-                    result.draftIds());
+            return new RunResponse(result.traceId(), result.conversationId(), result.agentId(),
+                    result.answer(), result.finishReason().name(),
+                    result.steps().stream().map(StepView::from).toList(), result.draftIds());
         }
     }
 
@@ -130,7 +147,7 @@ public class AgentController {
     @PostMapping("/run")
     public ApiResponse<RunResponse> run(@RequestBody @Validated RunRequest request) {
         return ApiResponse.ok(RunResponse.from(
-                agentChatService.chat(request.conversationId(), request.message())));
+                agentChatService.chat(request.conversationId(), request.agentId(), request.message())));
     }
 
     /**

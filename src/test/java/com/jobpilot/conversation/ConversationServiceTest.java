@@ -59,6 +59,17 @@ class ConversationServiceTest {
         verify(conversationMapper).insert(captor.capture());
         assertThat(captor.getValue().getUserId()).isEqualTo(TENANT);
         assertThat(captor.getValue().getTitle()).isEqualTo("帮我分析这份 JD 的差距");
+        assertThat(captor.getValue().getAgentId()).isEqualTo("job_copilot");
+        assertThat(captor.getValue().getSummarizedCount()).isZero();
+    }
+
+    @Test
+    void createStoresRequestedAgentIdAndFallsBackToDefaultForBlank() {
+        ConversationEntity custom = service.create(TENANT, "hi", "memory_curator");
+        assertThat(custom.getAgentId()).isEqualTo("memory_curator");
+
+        ConversationEntity blank = service.create(TENANT, "hi", "   ");
+        assertThat(blank.getAgentId()).isEqualTo("job_copilot");
     }
 
     @Test

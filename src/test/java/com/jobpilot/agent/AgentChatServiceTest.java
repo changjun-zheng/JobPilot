@@ -1,7 +1,11 @@
 package com.jobpilot.agent;
 
+import com.jobpilot.agent.definition.AgentDefinition;
+import com.jobpilot.agent.definition.AgentRegistry;
+import com.jobpilot.agent.definition.AgentRouter;
 import com.jobpilot.ai.AgentMessage;
 import com.jobpilot.ai.FinishReason;
+import com.jobpilot.common.ApiException;
 import com.jobpilot.conversation.ConversationService;
 import com.jobpilot.domain.ConversationEntity;
 import com.jobpilot.domain.ConversationMessageEntity;
@@ -15,6 +19,7 @@ import org.mockito.InOrder;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -44,7 +49,11 @@ class AgentChatServiceTest {
     void setUp() {
         agentRunner = mock(AgentRunner.class);
         conversationService = mock(ConversationService.class);
-        service = new AgentChatService(agentRunner, conversationService);
+        AgentRegistry registry = new AgentRegistry(List.of(
+                new AgentDefinition("job_copilot", "求职助手", "默认", "prompt", java.util.Set.of(), true, null, null),
+                new AgentDefinition("memory_curator", "记忆整理", "整理", "prompt", java.util.Set.of(), false, 3, 3)
+        ), new AgentToolRegistry(List.of()));
+        service = new AgentChatService(agentRunner, conversationService, new AgentRouter(registry));
         UserContext.set(TENANT);
     }
 
@@ -55,18 +64,32 @@ class AgentChatServiceTest {
 
     @Test
     void firstTurnCreatesConversationAndPersistsBothMessages() {
-        when(conversationService.create(TENANT, "你好")).thenReturn(conversation(CONV));
+        when(conversationService.create(TENANT, "你好", "job_copilot")).thenReturn(conversation(CONV));
         when(conversationService.loadRecentMessages(eq(CONV), anyInt())).thenReturn(List.of());
         when(agentRunner.run(any())).thenReturn(result(FinishReason.STOP, "你好，我在"));
 
         service.chat(null, "你好");
 
         InOrder order = inOrder(conversationService, agentRunner);
-        order.verify(conversationService).create(TENANT, "你好");
+        order.verify(conversationService).create(TENANT, "你好", "job_copilot");
         order.verify(conversationService).appendUserMessage(TENANT, CONV, "你好");
         order.verify(agentRunner).run(any());
         order.verify(conversationService).appendAssistantMessage(
                 eq(TENANT), eq(CONV), eq("你好，我在"), any(), any());
+    }
+
+    @Test
+    void firstTurnExplicitAgentBindsConversationToIt() {
+        when(conversationService.create(TENANT, "整理记忆", "memory_curator"))
+                .thenReturn(conversation(CONV));
+        when(conversationService.loadRecentMessages(eq(CONV), anyInt())).thenReturn(List.of());
+        when(agentRunner.run(any())).thenReturn(result(FinishReason.STOP, "已整理"));
+
+        service.chat(null, "memory_curator", "整理记忆");
+
+        ArgumentCaptor<AgentRunner.RunRequest> captor = ArgumentCaptor.forClass(AgentRunner.RunRequest.class);
+        verify(agentRunner).run(captor.capture());
+        assertThat(captor.getValue().agentId()).isEqualTo("memory_curator");
     }
 
     @Test
@@ -78,12 +101,43 @@ class AgentChatServiceTest {
         service.chat(CONV, "追问");
 
         verify(conversationService, never()).create(anyString(), anyString());
+        verify(conversationService, never()).create(anyString(), anyString(), anyString());
         verify(conversationService).get(CONV);
     }
 
     @Test
+    void crossAgentRequestOnBoundConversationIsRejectedBeforeAnyWrite() {
+        ConversationEntity bound = conversation(CONV);
+        bound.setAgentId("job_copilot");
+        when(conversationService.get(CONV)).thenReturn(bound);
+
+        assertThatThrownBy(() -> service.chat(CONV, "memory_curator", "换人"))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("会话已绑定 job_copilot")
+                .hasMessageContaining("新建会话");
+
+        verify(conversationService, never()).appendUserMessage(anyString(), anyString(), anyString());
+        verify(agentRunner, never()).run(any());
+    }
+
+    @Test
+    void explicitAgentOnExistingConversationMustMatchBinding() {
+        ConversationEntity bound = conversation(CONV);
+        bound.setAgentId("memory_curator");
+        when(conversationService.get(CONV)).thenReturn(bound);
+        when(conversationService.loadRecentMessages(eq(CONV), anyInt())).thenReturn(List.of());
+        when(agentRunner.run(any())).thenReturn(result(FinishReason.STOP, "好"));
+
+        service.chat(CONV, "memory_curator", "继续");
+
+        ArgumentCaptor<AgentRunner.RunRequest> captor = ArgumentCaptor.forClass(AgentRunner.RunRequest.class);
+        verify(agentRunner).run(captor.capture());
+        assertThat(captor.getValue().agentId()).isEqualTo("memory_curator");
+    }
+
+    @Test
     void errorFinishReasonDoesNotPersistAnAssistantMessage() {
-        when(conversationService.create(TENANT, "问题")).thenReturn(conversation(CONV));
+        when(conversationService.create(TENANT, "问题", "job_copilot")).thenReturn(conversation(CONV));
         when(conversationService.loadRecentMessages(eq(CONV), anyInt())).thenReturn(List.of());
         when(agentRunner.run(any())).thenReturn(result(FinishReason.ERROR, "模型调用失败，请稍后重试。"));
 
@@ -96,7 +150,7 @@ class AgentChatServiceTest {
 
     @Test
     void priorMessagesAreMappedToProtocolAndPassedToRunner() {
-        when(conversationService.create(TENANT, "现在")).thenReturn(conversation(CONV));
+        when(conversationService.create(TENANT, "现在", "job_copilot")).thenReturn(conversation(CONV));
         when(conversationService.loadRecentMessages(eq(CONV), anyInt())).thenReturn(List.of(
                 storedMessage("USER", "上一轮的问题"),
                 storedMessage("ASSISTANT", "上一轮的回答")));
@@ -120,6 +174,7 @@ class AgentChatServiceTest {
         ConversationEntity conversation = new ConversationEntity();
         conversation.setId(id);
         conversation.setUserId(TENANT);
+        conversation.setAgentId("job_copilot");
         return conversation;
     }
 

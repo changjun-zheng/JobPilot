@@ -20,6 +20,12 @@ public class ConversationEntity {
     /** 租户键。写入时必须由服务层显式设置——拦截器<b>不会</b>覆盖实体已带的 user_id */
     private String userId;
     private String title;
+    /** 绑定的 AgentDefinition.id；首轮写入，后续不得切换（V14） */
+    private String agentId;
+    /** 较早消息的压缩摘要；由 ConversationSummarizer 维护（V14） */
+    private String summary;
+    /** 摘要已覆盖的前 N 条消息；0 表示未摘要（V14） */
+    private Integer summarizedCount;
     private LocalDateTime createdAt;
     /** 最近活跃时间；每次追加消息时 touch，列表按它倒序 */
     private LocalDateTime updatedAt;
@@ -46,6 +52,30 @@ public class ConversationEntity {
 
     public void setTitle(String title) {
         this.title = title;
+    }
+
+    public String getAgentId() {
+        return agentId;
+    }
+
+    public void setAgentId(String agentId) {
+        this.agentId = agentId;
+    }
+
+    public String getSummary() {
+        return summary;
+    }
+
+    public void setSummary(String summary) {
+        this.summary = summary;
+    }
+
+    public Integer getSummarizedCount() {
+        return summarizedCount;
+    }
+
+    public void setSummarizedCount(Integer summarizedCount) {
+        this.summarizedCount = summarizedCount;
     }
 
     public LocalDateTime getCreatedAt() {

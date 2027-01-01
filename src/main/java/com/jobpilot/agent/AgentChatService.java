@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jobpilot.ai.AgentMessage;
 import com.jobpilot.ai.FinishReason;
+import com.jobpilot.agent.definition.AgentRegistry;
+import com.jobpilot.agent.definition.AgentRouter;
 import com.jobpilot.conversation.ConversationService;
 import com.jobpilot.domain.ConversationEntity;
 import com.jobpilot.domain.ConversationMessageEntity;
@@ -54,24 +56,52 @@ public class AgentChatService {
 
     private final AgentRunner agentRunner;
     private final ConversationService conversationService;
+    private final AgentRouter agentRouter;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    public AgentChatService(AgentRunner agentRunner, ConversationService conversationService) {
+    public AgentChatService(AgentRunner agentRunner,
+                            ConversationService conversationService,
+                            AgentRouter agentRouter) {
         this.agentRunner = agentRunner;
         this.conversationService = conversationService;
+        this.agentRouter = agentRouter;
     }
 
     /**
-     * 跑一轮对话。
+     * 跑一轮对话（兼容旧调用：不显式指定 Agent，首轮默认 {@code job_copilot}）。
      *
      * @param conversationId 首轮为空（服务端新建）；之后必须传回服务端给的 id，否则 404
      */
     public AgentRunner.RunResult chat(String conversationId, String message) {
+        return chat(conversationId, null, message);
+    }
+
+    /**
+     * 跑一轮对话（P0-a 起支持显式 Agent）。
+     *
+     * <p>首轮：解析请求的 Agent（空 → 默认），新建会话并写入绑定；
+     * 后续轮：按会话已绑定的 Agent 校验，跨 Agent 直接 400，不写消息、不建 trace。
+     *
+     * @param conversationId 首轮为空（服务端新建）；之后必须传回服务端给的 id，否则 404
+     * @param agentId        可选的 Agent id；已有会话时只允许空或与绑定相同
+     */
+    public AgentRunner.RunResult chat(String conversationId, String agentId, String message) {
         String userId = UserContext.require();
 
-        ConversationEntity conversation = conversationId == null || conversationId.isBlank()
-                ? conversationService.create(userId, message)
-                : conversationService.get(conversationId);
+        boolean firstTurn = conversationId == null || conversationId.isBlank();
+        ConversationEntity conversation;
+        String resolvedAgentId;
+        if (firstTurn) {
+            resolvedAgentId = agentRouter.resolve(agentId, null);
+            conversation = conversationService.create(userId, message, resolvedAgentId);
+        } else {
+            conversation = conversationService.get(conversationId);
+            String bound = conversation.getAgentId();
+            if (bound == null || bound.isBlank()) {
+                bound = AgentRegistry.DEFAULT_AGENT_ID;
+            }
+            resolvedAgentId = agentRouter.resolve(agentId, bound);
+        }
 
         List<AgentMessage> prior = toPriorMessages(
                 conversationService.loadRecentMessages(conversation.getId(), PRIOR_MESSAGE_LIMIT));
@@ -79,8 +109,8 @@ public class AgentChatService {
         // 先落用户消息（独立提交）再 run：run 内的工具/审批草稿都按这个 conversationId 挂载
         conversationService.appendUserMessage(userId, conversation.getId(), message);
 
-        AgentRunner.RunResult result =
-                agentRunner.run(new AgentRunner.RunRequest(conversation.getId(), message, prior));
+        AgentRunner.RunResult result = agentRunner.run(
+                new AgentRunner.RunRequest(resolvedAgentId, conversation.getId(), message, prior));
 
         if (result.finishReason() != FinishReason.ERROR) {
             try {

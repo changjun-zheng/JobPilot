@@ -52,17 +52,32 @@ public class ConversationService {
 
     // ── 写 ──────────────────────────────────────────────────────
 
-    /** 新建会话；title 由首条用户消息派生（PRD 契约未定义该字段，本实现补齐）。 */
+    /** 新建会话（默认绑定 {@code job_copilot}，保留旧调用兼容）。 */
     @Transactional
     public ConversationEntity create(String userId, String firstMessage) {
+        return create(userId, firstMessage,
+                com.jobpilot.agent.definition.AgentRegistry.DEFAULT_AGENT_ID);
+    }
+
+    /**
+     * 新建会话；title 由首条用户消息派生，首轮写入绑定的 Agent id。
+     * <p>{@code agentId} 为空/空白时回落默认 {@code job_copilot}（V14 列有默认值，旧数据亦同）。
+     */
+    @Transactional
+    public ConversationEntity create(String userId, String firstMessage, String agentId) {
         String contextUserId = UserContext.get();
         if (contextUserId != null && !contextUserId.equals(userId)) {
             throw new com.jobpilot.common.UnauthorizedException("租户上下文与会话归属不一致");
         }
+        String resolvedAgentId = agentId == null || agentId.isBlank()
+                ? com.jobpilot.agent.definition.AgentRegistry.DEFAULT_AGENT_ID
+                : agentId;
         ConversationEntity conversation = new ConversationEntity();
         // 租户键必须在这里显式设置：拦截器不会覆盖实体已带的 user_id（ignoreInsert 会跳过）
         conversation.setUserId(userId);
         conversation.setTitle(deriveTitle(firstMessage));
+        conversation.setAgentId(resolvedAgentId);
+        conversation.setSummarizedCount(0);
         conversationMapper.insert(conversation);
         return conversation;
     }
