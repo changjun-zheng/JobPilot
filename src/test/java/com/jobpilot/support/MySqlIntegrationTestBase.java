@@ -102,6 +102,7 @@ public abstract class MySqlIntegrationTestBase {
             statement.execute("DROP TABLE IF EXISTS conversation_message");
             statement.execute("DROP TABLE IF EXISTS conversation");
             statement.execute("DROP TABLE IF EXISTS user_memory");
+            statement.execute("DROP TABLE IF EXISTS user_plan");
             statement.execute("DROP TABLE IF EXISTS job_profile");
             statement.execute("DROP TABLE IF EXISTS job_application");
             statement.execute("DROP TABLE IF EXISTS agent_approval_draft");
