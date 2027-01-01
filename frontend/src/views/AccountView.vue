@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import { getUsageSummary, type UsageSummary } from '@/api/usage'
+import { exportMyData } from '@/api/export'
 
 const summary = ref<UsageSummary>()
 const loading = ref(false)
+const exporting = ref(false)
 const range = ref<[string, string] | null>(null)
 
 const DIM_LABEL: Record<string, string> = {
@@ -38,6 +41,31 @@ async function load() {
     /* 拦截器已提示 */
   } finally {
     loading.value = false
+  }
+}
+
+/** 拉取全量数据并触发浏览器下载 JSON 文件 */
+async function exportData() {
+  exporting.value = true
+  try {
+    const data = await exportMyData()
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    const stamp = new Date().toISOString().slice(0, 10)
+    a.href = url
+    a.download = `jobpilot-export-${stamp}.json`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+    ElMessage.success(
+      `已导出 ${data.applications.length} 条投递、${data.memories.length} 条记忆、${data.conversations.length} 个会话`,
+    )
+  } catch {
+    /* 拦截器已提示 */
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -142,9 +170,9 @@ onMounted(load)
     <el-card>
       <template #header>数据管理</template>
       <div class="actions">
-        <el-button disabled>导出我的数据</el-button>
+        <el-button :loading="exporting" @click="exportData">导出我的数据</el-button>
         <el-button disabled type="danger" plain>注销账号</el-button>
-        <span class="muted">数据导出与注销属 I-5，待实现。</span>
+        <span class="muted">导出为 JSON 文件（投递、长期记忆、会话与消息）；注销账号待实现。</span>
       </div>
     </el-card>
   </div>
