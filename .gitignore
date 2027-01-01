@@ -59,5 +59,11 @@ data/
 # Local configuration
 application-local.yml
 
-# 个人学习内容（交接流水 / 教学精华，本地留存不入库）
-docs/学习/
+# Local-only project docs and agent workspace files (not part of the public repo;
+# docs/ is versioned by its own local-only git repository with no remote)
+docs/
+AGENTS.md
+CLAUDE.md
+.claude/
+.agents/
+.codex/
