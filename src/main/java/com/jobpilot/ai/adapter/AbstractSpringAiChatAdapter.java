@@ -25,6 +25,8 @@ import org.springframework.ai.tool.definition.DefaultToolDefinition;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Spring AI {@code ChatModel} 适配器的公共骨架（本地 Ollama 与云端 OpenAI 兼容共用）。
@@ -43,9 +45,16 @@ import java.util.List;
 abstract class AbstractSpringAiChatAdapter implements ChatPort {
 
     protected final ChatModel chatModel;
+    private final ModelRoutingProperties routing;
+    private final ConcurrentHashMap<String, Breaker> breakers = new ConcurrentHashMap<>();
 
     protected AbstractSpringAiChatAdapter(ChatModel chatModel) {
+        this(chatModel, new ModelRoutingProperties());
+    }
+
+    protected AbstractSpringAiChatAdapter(ChatModel chatModel, ModelRoutingProperties routing) {
         this.chatModel = chatModel;
+        this.routing = routing == null ? new ModelRoutingProperties() : routing;
     }
 
     /** provider id（写进 ChatCompletion.provider，供计量与排查）：ollama / openai */
@@ -59,6 +68,85 @@ abstract class AbstractSpringAiChatAdapter implements ChatPort {
 
     @Override
     public ChatCompletion chat(ChatRequest request) {
+        Plan plan = planFor(request);
+        if (!plan.breakerEnabled()) {
+            return doChat(withModel(request, plan.primary()), plan.primary());
+        }
+        Gate gate = beforeCall(plan.primary());
+        if (gate == Gate.OPEN) {
+            if (plan.fallback() != null) {
+                ChatCompletion completion = doChat(withModel(request, plan.fallback()), plan.fallback());
+                onSuccess(plan.fallback());
+                return completion;
+            }
+            throw new IllegalStateException("模型上游熔断中，请稍后重试：" + plan.primary());
+        }
+        try {
+            ChatCompletion completion = doChat(withModel(request, plan.primary()), plan.primary());
+            onSuccess(plan.primary());
+            return completion;
+        } catch (RuntimeException primaryFailure) {
+            onFailure(plan.primary());
+            if (plan.fallback() == null) {
+                throw primaryFailure;
+            }
+            try {
+                ChatCompletion completion = doChat(withModel(request, plan.fallback()), plan.fallback());
+                onSuccess(plan.fallback());
+                return completion;
+            } catch (RuntimeException fallbackFailure) {
+                onFailure(plan.fallback());
+                primaryFailure.addSuppressed(fallbackFailure);
+                throw primaryFailure;
+            }
+        }
+    }
+
+    @Override
+    public ChatCompletion chat(ChatRequest request, ChatDeltaListener listener) {
+        ChatDeltaListener effective = listener == null ? ChatDeltaListener.NONE : listener;
+        Plan plan = planFor(request);
+        AtomicBoolean deltaSent = new AtomicBoolean(false);
+        ChatDeltaListener tracked = delta -> {
+            if (delta != null && !delta.isEmpty()) {
+                deltaSent.set(true);
+                effective.onDelta(delta);
+            }
+        };
+        if (!plan.breakerEnabled()) {
+            return doStream(withModel(request, plan.primary()), tracked, plan.primary());
+        }
+        Gate gate = beforeCall(plan.primary());
+        if (gate == Gate.OPEN) {
+            if (plan.fallback() != null) {
+                ChatCompletion completion = doStream(withModel(request, plan.fallback()), effective, plan.fallback());
+                onSuccess(plan.fallback());
+                return completion;
+            }
+            throw new IllegalStateException("模型上游熔断中，请稍后重试：" + plan.primary());
+        }
+        try {
+            ChatCompletion completion = doStream(withModel(request, plan.primary()), tracked, plan.primary());
+            onSuccess(plan.primary());
+            return completion;
+        } catch (RuntimeException primaryFailure) {
+            onFailure(plan.primary());
+            if (plan.fallback() == null || deltaSent.get()) {
+                throw primaryFailure;
+            }
+            try {
+                ChatCompletion completion = doStream(withModel(request, plan.fallback()), effective, plan.fallback());
+                onSuccess(plan.fallback());
+                return completion;
+            } catch (RuntimeException fallbackFailure) {
+                onFailure(plan.fallback());
+                primaryFailure.addSuppressed(fallbackFailure);
+                throw primaryFailure;
+            }
+        }
+    }
+
+    private ChatCompletion doChat(ChatRequest request, String modelUsed) {
         ChatResponse response = chatModel.call(
                 new Prompt(toSpringMessages(request.messages()), toSpringOptions(request)));
         AssistantMessage output = response == null || response.getResult() == null
@@ -74,12 +162,10 @@ abstract class AbstractSpringAiChatAdapter implements ChatPort {
         }
         return new ChatCompletion(content, toolCalls,
                 toolCalls.isEmpty() ? FinishReason.STOP : FinishReason.TOOL_CALLS,
-                toTokenUsage(response), providerId(), resolveModelName());
+                toTokenUsage(response), providerId(), modelUsed);
     }
 
-    @Override
-    public ChatCompletion chat(ChatRequest request, ChatDeltaListener listener) {
-        ChatDeltaListener effective = listener == null ? ChatDeltaListener.NONE : listener;
+    private ChatCompletion doStream(ChatRequest request, ChatDeltaListener effective, String modelUsed) {
         StringBuilder content = new StringBuilder();
         List<ToolCallAccumulator> accumulators = new ArrayList<>();
         TokenUsage[] usage = new TokenUsage[1];
@@ -118,7 +204,98 @@ abstract class AbstractSpringAiChatAdapter implements ChatPort {
         }
         return new ChatCompletion(finalContent, toolCalls,
                 toolCalls.isEmpty() ? FinishReason.STOP : FinishReason.TOOL_CALLS,
-                usage[0], providerId(), resolveModelName());
+                usage[0], providerId(), modelUsed);
+    }
+
+    private record Plan(String primary, String fallback, boolean breakerEnabled) {
+    }
+
+    private Plan planFor(ChatRequest request) {
+        String baseline = resolveModel(request);
+        if (!routing.isEnabled()) {
+            return new Plan(baseline, null, false);
+        }
+        String primary = baseline;
+        if (routing.hasTierModels()) {
+            String strong = routing.getStrongModel();
+            String fast = routing.getFastModel();
+            String chosen = isComplex(request)
+                    ? (!strong.isBlank() ? strong : fast)
+                    : (!fast.isBlank() ? fast : strong);
+            if (!chosen.isBlank()) {
+                primary = chosen;
+            }
+        }
+        String fallback = routing.getFallbackModel();
+        if (fallback.isBlank() || fallback.equals(primary)) {
+            fallback = null;
+        }
+        return new Plan(primary, fallback, routing.hasAnyModel());
+    }
+
+    private boolean isComplex(ChatRequest request) {
+        for (AgentMessage message : request.messages()) {
+            if (message instanceof AgentMessage.ToolResult) {
+                return true;
+            }
+        }
+        if (request.messages().isEmpty()) {
+            return false;
+        }
+        String text = request.messages().get(request.messages().size() - 1).text();
+        return text != null
+                && text.codePointCount(0, text.length()) > routing.getStrongThresholdChars();
+    }
+
+    private ChatRequest withModel(ChatRequest request, String model) {
+        return new ChatRequest(request.messages(), request.tools(), model,
+                request.temperature(), request.maxTokens(), request.timeout());
+    }
+
+    private enum Gate {
+        CLOSED, OPEN, PROBE
+    }
+
+    private static final class Breaker {
+        private int consecutiveFailures;
+        private long openUntilNanos;
+        private boolean probeInFlight;
+    }
+
+    private Gate beforeCall(String model) {
+        Breaker breaker = breakers.computeIfAbsent(model, key -> new Breaker());
+        synchronized (breaker) {
+            if (breaker.openUntilNanos == 0) {
+                return Gate.CLOSED;
+            }
+            long now = System.nanoTime();
+            if (now < breaker.openUntilNanos || breaker.probeInFlight) {
+                return Gate.OPEN;
+            }
+            breaker.probeInFlight = true;
+            return Gate.PROBE;
+        }
+    }
+
+    private void onSuccess(String model) {
+        Breaker breaker = breakers.computeIfAbsent(model, key -> new Breaker());
+        synchronized (breaker) {
+            breaker.consecutiveFailures = 0;
+            breaker.openUntilNanos = 0;
+            breaker.probeInFlight = false;
+        }
+    }
+
+    private void onFailure(String model) {
+        Breaker breaker = breakers.computeIfAbsent(model, key -> new Breaker());
+        synchronized (breaker) {
+            breaker.consecutiveFailures++;
+            if (breaker.probeInFlight
+                    || breaker.consecutiveFailures >= routing.getFailureThreshold()) {
+                breaker.openUntilNanos = System.nanoTime() + routing.getCooldown().toNanos();
+            }
+            breaker.probeInFlight = false;
+        }
     }
 
     /**

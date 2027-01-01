@@ -4,6 +4,7 @@ import com.jobpilot.ai.ChatRequest;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -17,8 +18,14 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(name = "jobpilot.agent.provider-path", havingValue = "openai")
 public class CloudChatAdapter extends AbstractSpringAiChatAdapter {
 
+    @Autowired
+    public CloudChatAdapter(ChatModel chatModel, ModelRoutingProperties routingProperties) {
+        super(chatModel, routingProperties);
+    }
+
+    /** 兼容构造器（测试/旧装配）：默认不启用分档与熔断 */
     public CloudChatAdapter(ChatModel chatModel) {
-        super(chatModel);
+        this(chatModel, new ModelRoutingProperties());
     }
 
     @Override
