@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Aim, ArrowRight, Compass, EditPen, Microphone, Top } from '@element-plus/icons-vue'
 import { streamAgent } from '@/api/agent'
 import type { AgentRunResult, AgentStep } from '@/api/agent'
 import {
@@ -21,21 +22,32 @@ interface ChatItem {
   pending?: boolean
 }
 
+/** 空态入口：第一个是主入口，占满一行；其余两两成对 */
 const STARTERS = [
   {
     title: '匹配我的简历',
     desc: '对照求职画像，分析岗位优势与差距',
     prompt: '帮我分析当前求职画像和目标岗位的匹配度，给出优势与差距，并推荐适合我的岗位方向。',
+    icon: Aim,
+    primary: true,
+  },
+  {
+    title: '找适合我的岗位',
+    desc: '结合画像与目标方向给出建议',
+    prompt: '帮我找适合我的岗位',
+    icon: Compass,
   },
   {
     title: '记录一次投递',
     desc: '把新机会同步进投递看板',
     prompt: '帮我记录一条新的投递：',
+    icon: EditPen,
   },
   {
     title: '准备面试问题',
     desc: '基于简历与目标岗位生成追问',
     prompt: '根据我的简历和目标岗位，给我出 5 道项目深挖面试题，并提示回答要点。',
+    icon: Microphone,
   },
 ]
 
@@ -248,13 +260,17 @@ async function send() {
                 :key="s.title"
                 type="button"
                 class="starter"
+                :class="{ primary: s.primary }"
                 @click="useStarter(s.prompt)"
               >
+                <span class="starter-icon" aria-hidden="true">
+                  <el-icon><component :is="s.icon" /></el-icon>
+                </span>
                 <span class="starter-text">
                   <strong>{{ s.title }}</strong>
                   <span>{{ s.desc }}</span>
                 </span>
-                <span class="starter-arrow" aria-hidden="true">→</span>
+                <el-icon class="starter-arrow" aria-hidden="true"><ArrowRight /></el-icon>
               </button>
             </div>
           </div>
@@ -262,30 +278,32 @@ async function send() {
           <div v-else class="exchange">
             <div v-for="item in items" :key="item.key" class="turn" :class="item.role.toLowerCase()">
               <span class="turn-label">{{ item.role === 'USER' ? '你' : 'JobPilot' }}</span>
-              <div class="turn-text" :class="{ 'is-pending': item.pending && !item.content }">
-                <template v-if="item.pending">
-                  <template v-if="!item.content">正在思考…</template>
-                  <template v-else>{{ item.content }}<span class="stream-cursor" aria-hidden="true"></span></template>
-                </template>
-                <template v-else>{{ item.content }}</template>
-              </div>
-
-              <details v-if="item.steps && item.steps.length" class="steps">
-                <summary>工具调用 · {{ item.steps.length }} 步</summary>
-                <div class="step-list">
-                  <div v-for="(s, i) in item.steps" :key="i" class="step">
-                    <span class="status" :class="s.status === 'ok' ? 'ok' : 'warn'">
-                      {{ s.status === 'ok' ? '成功' : '失败' }}
-                    </span>
-                    <span class="step-name">{{ s.name }}</span>
-                    <span v-if="s.summary" class="step-summary">{{ s.summary }}</span>
-                  </div>
+              <div class="bubble">
+                <div class="turn-text" :class="{ 'is-pending': item.pending && !item.content }">
+                  <template v-if="item.pending">
+                    <template v-if="!item.content">正在思考…</template>
+                    <template v-else>{{ item.content }}<span class="stream-cursor" aria-hidden="true"></span></template>
+                  </template>
+                  <template v-else>{{ item.content }}</template>
                 </div>
-              </details>
 
-              <div v-if="item.draftIds && item.draftIds.length" class="draft-note">
-                <span><strong>已生成 {{ item.draftIds.length }} 个待审批草稿。</strong>通过后才会写入。</span>
-                <router-link class="inline-link" :to="{ name: 'approvals' }">前往审批中心</router-link>
+                <details v-if="item.steps && item.steps.length" class="steps">
+                  <summary>工具调用 · {{ item.steps.length }} 步</summary>
+                  <div class="step-list">
+                    <div v-for="(s, i) in item.steps" :key="i" class="step">
+                      <span class="status" :class="s.status === 'ok' ? 'ok' : 'warn'">
+                        {{ s.status === 'ok' ? '成功' : '失败' }}
+                      </span>
+                      <span class="step-name">{{ s.name }}</span>
+                      <span v-if="s.summary" class="step-summary">{{ s.summary }}</span>
+                    </div>
+                  </div>
+                </details>
+
+                <div v-if="item.draftIds && item.draftIds.length" class="draft-note">
+                  <span><strong>已生成 {{ item.draftIds.length }} 个待审批草稿。</strong>通过后才会写入。</span>
+                  <router-link class="inline-link" :to="{ name: 'approvals' }">前往审批中心</router-link>
+                </div>
               </div>
             </div>
           </div>
@@ -304,7 +322,10 @@ async function send() {
           />
           <div class="composer-foot">
             <span class="composer-hint">Enter 发送 · Shift + Enter 换行</span>
-            <el-button type="primary" :loading="sending" @click="send">发送</el-button>
+            <el-button type="primary" :loading="sending" @click="send">
+              <el-icon v-if="!sending"><Top /></el-icon>
+              发送
+            </el-button>
           </div>
         </div>
       </div>
@@ -317,6 +338,11 @@ async function send() {
   display: grid;
   grid-template-columns: 264px minmax(0, 1fr);
   height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 /* ── 会话列表 ─────────────────────────────────────────── */
@@ -333,11 +359,11 @@ async function send() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 14px 10px 18px;
+  padding: 14px 12px 10px 16px;
 }
 
 .conv-head h2 {
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 600;
 }
 
@@ -352,19 +378,19 @@ async function send() {
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 34px;
+  height: 38px;
   padding: 0 4px 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius);
+  border-radius: 10px;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
 }
 
 .conv:hover {
-  background: rgba(23, 23, 26, 0.045);
+  background: rgba(15, 23, 42, 0.04);
 }
 
 .conv.active {
-  border-color: var(--border);
   background: var(--surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 0 0 1px rgba(15, 23, 42, 0.05);
 }
 
 .conv-title {
@@ -383,7 +409,7 @@ async function send() {
 }
 
 .conv.active .conv-title {
-  color: var(--text);
+  color: var(--accent-strong);
   font-weight: 600;
 }
 
@@ -420,7 +446,7 @@ async function send() {
 }
 
 .conv-foot {
-  padding: 10px 18px 14px;
+  padding: 10px 16px 14px;
   border-top: 1px solid var(--border);
   color: var(--text-3);
   font-size: 12px;
@@ -436,13 +462,16 @@ async function send() {
 }
 
 .thread-head {
+  display: flex;
+  align-items: center;
   flex-shrink: 0;
-  padding: 13px 24px;
+  min-height: 52px;
+  padding: 0 24px;
   border-bottom: 1px solid var(--border);
 }
 
 .thread-title {
-  font-size: 14.5px;
+  font-size: 15px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -450,26 +479,33 @@ async function send() {
 }
 
 .messages {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-height: 0;
   padding: 28px 24px 20px;
   overflow-y: auto;
 }
 
 .messages-inner {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   width: 100%;
-  max-width: 760px;
+  max-width: 820px;
   margin: 0 auto;
 }
 
+/* ── 空态 ─────────────────────────────────────────────── */
+
+/* 空态在消息区垂直居中；有消息时按正常流从上往下排 */
 .welcome {
-  padding-top: 5vh;
+  margin: auto 0;
 }
 
 .welcome h2 {
-  margin-top: 6px;
-  font-size: 26px;
-  font-weight: 600;
+  font-size: 28px;
+  font-weight: 700;
   letter-spacing: -0.02em;
 }
 
@@ -477,36 +513,60 @@ async function send() {
   max-width: 52ch;
   margin-top: 10px;
   color: var(--text-2);
-  font-size: 14px;
+  font-size: 14.5px;
   line-height: 1.7;
 }
 
 .starters {
-  margin-top: 26px;
-  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 28px;
 }
 
 .starter {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  width: 100%;
-  padding: 14px 6px;
-  border: none;
-  border-bottom: 1px solid var(--border);
-  background: none;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.12s ease;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
 }
 
 .starter:hover {
-  background: var(--surface-2);
+  border-color: var(--accent-border);
+  box-shadow: 0 6px 16px -8px rgba(37, 99, 235, 0.3);
+  transform: translateY(-1px);
+}
+
+.starter.primary {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.starter-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 20px;
+}
+
+.starter.primary .starter-icon {
+  background: var(--surface);
 }
 
 .starter-text {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 3px;
   min-width: 0;
@@ -514,7 +574,7 @@ async function send() {
 
 .starter-text strong {
   color: var(--text);
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 600;
 }
 
@@ -524,31 +584,38 @@ async function send() {
 }
 
 .starter-arrow {
-  color: var(--text-3);
-  transition: transform 0.12s ease, color 0.12s ease;
+  flex-shrink: 0;
+  color: var(--text-4);
+  transition: transform 0.14s ease, color 0.14s ease;
 }
 
 .starter:hover .starter-arrow {
-  color: var(--text);
+  color: var(--accent);
   transform: translateX(2px);
 }
 
+/* ── 输入区 ───────────────────────────────────────────── */
+
 .composer-area {
   flex-shrink: 0;
-  padding: 12px 24px 20px;
+  padding: 8px 24px 20px;
 }
 
 .composer-area .composer {
-  max-width: 760px;
+  max-width: 820px;
   margin: 0 auto;
 }
 
 /* ── 窄屏 ─────────────────────────────────────────────── */
 
-@media (max-width: 900px) {
+@media (max-width: 1000px) {
   .chat {
     grid-template-columns: 1fr;
     height: auto;
+    overflow: visible;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
   }
 
   .conv-pane {
@@ -556,8 +623,21 @@ async function send() {
     border-bottom: 1px solid var(--border);
   }
 
+  .conv-head {
+    padding: 10px 12px 10px 16px;
+  }
+
   .conv-list {
-    max-height: 132px;
+    max-height: 96px;
+  }
+
+  /* 没有会话时不占高度，把首屏留给对话本身 */
+  .conv-empty {
+    display: none;
+  }
+
+  .conv-list:has(.conv-empty) {
+    display: none;
   }
 
   .conv-del {
@@ -569,31 +649,65 @@ async function send() {
   }
 
   .thread {
-    min-height: calc(100vh - 60px);
+    min-height: calc(100vh - 56px);
   }
 
   .thread-head {
-    padding: 12px 16px;
+    padding: 0 16px;
   }
 
   .messages {
-    padding: 20px 16px 16px;
+    display: block;
+    padding: 16px 16px 12px;
     overflow: visible;
   }
 
+  .messages-inner {
+    display: block;
+  }
+
   .welcome {
-    padding-top: 2vh;
+    margin: 0;
   }
 
   .welcome h2 {
     font-size: 22px;
   }
 
+  .welcome-desc {
+    margin-top: 6px;
+    font-size: 13.5px;
+    line-height: 1.6;
+  }
+
+  .starters {
+    gap: 10px;
+    margin-top: 16px;
+  }
+
+  .starter {
+    gap: 12px;
+    padding: 12px 14px;
+  }
+
+  .starter-icon {
+    width: 36px;
+    height: 36px;
+    font-size: 18px;
+  }
+
   .composer-area {
     position: sticky;
     bottom: 0;
     padding: 10px 16px 14px;
+    border-top: 1px solid var(--border);
     background: var(--surface);
+  }
+}
+
+@media (max-width: 720px) {
+  .starters {
+    grid-template-columns: 1fr;
   }
 }
 </style>

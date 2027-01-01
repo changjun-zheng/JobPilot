@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
+import { Upload } from '@element-plus/icons-vue'
 import {
   createDocument,
   deleteDocument,
@@ -166,7 +167,10 @@ async function remove(row: KbDocument) {
           />
         </el-select>
         <el-button :loading="loading" @click="load()">刷新</el-button>
-        <el-button type="primary" @click="openImport">导入文档</el-button>
+        <el-button type="primary" @click="openImport">
+          <el-icon><Upload /></el-icon>
+          导入文档
+        </el-button>
       </div>
     </div>
 

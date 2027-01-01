@@ -78,7 +78,7 @@ async function submitLogin() {
   submitting.value = true
   try {
     const { accessToken } = await authApi.login(loginForm.email, loginForm.password)
-    auth.setToken(accessToken)
+    auth.setSession(accessToken, loginForm.email)
     ElMessage.success('登录成功')
     redirectAfterAuth()
   } catch {
@@ -101,7 +101,7 @@ async function submitRegister() {
   submitting.value = true
   try {
     const { accessToken } = await authApi.register(registerForm.email, registerForm.password)
-    auth.setToken(accessToken)
+    auth.setSession(accessToken, registerForm.email)
     ElMessage.success('注册成功，已自动登录')
     redirectAfterAuth()
   } catch {
@@ -252,29 +252,32 @@ async function submitRegister() {
 
 .auth-card {
   width: 100%;
-  max-width: 380px;
-  padding: 30px 30px 26px;
+  max-width: 400px;
+  padding: 32px 32px 28px;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 18px;
   background: var(--surface);
+  box-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.12), var(--shadow-card);
 }
 
 .auth-brand {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .auth-brand img {
   display: block;
+  width: 40px;
+  height: 40px;
 }
 
 .auth-brand b {
   color: var(--accent);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .auth-tagline {
@@ -283,26 +286,27 @@ async function submitRegister() {
   font-size: 13.5px;
 }
 
+/* 登录 / 注册切换：与顶栏胶囊导航同一套形态 */
 .seg {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 2px;
   margin: 22px 0 20px;
-  padding: 3px;
-  border-radius: var(--radius);
+  padding: 4px;
+  border-radius: 999px;
   background: var(--surface-3);
 }
 
 .seg button {
-  height: 32px;
+  height: 34px;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   background: transparent;
   color: var(--text-2);
   font-size: 13.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition: background-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
 }
 
 .seg button:hover {
@@ -311,13 +315,13 @@ async function submitRegister() {
 
 .seg button.active {
   background: var(--surface);
-  color: var(--text);
-  box-shadow: 0 1px 2px rgba(20, 20, 28, 0.08);
+  color: var(--accent-strong);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.04);
 }
 
 .submit {
   width: 100%;
-  height: 40px;
+  height: 42px;
   margin-top: 4px;
 }
 

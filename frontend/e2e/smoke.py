@@ -66,20 +66,20 @@ with sync_playwright() as p:
     page.wait_for_url("**/chat", timeout=15000)
     page.wait_for_timeout(1000)
     page.wait_for_function(
-        "() => { const img = document.querySelector('.sidebar .brand-mark'); return !!img && img.complete && img.naturalWidth > 0; }"
+        "() => { const img = document.querySelector('.topbar .brand-mark'); return !!img && img.complete && img.naturalWidth > 0; }"
     )
-    report["sidebar_brand_loaded"] = page.locator(".sidebar .brand-mark").evaluate(
+    report["topbar_brand_loaded"] = page.locator(".topbar .brand-mark").evaluate(
         "img => ({ src: img.getAttribute('src'), naturalWidth: img.naturalWidth })"
     )
     report["registered"] = email
 
-    # 侧栏导航：点文字链接能跳到对应页面，且当前项有选中态
-    page.locator(".sidebar").get_by_role("link", name="审批中心").click()
+    # 顶栏胶囊导航：点文字链接能跳到对应页面，且当前项有选中态
+    page.locator(".nav-pill").get_by_role("link", name="审批中心").click()
     page.wait_for_url("**/approvals", timeout=10000)
-    active_nav = page.locator(".sidebar .nav-item.active").inner_text().strip()
-    report["sidebar_active_after_click"] = active_nav
+    active_nav = page.locator(".nav-pill .nav-item.active").inner_text().strip()
+    report["nav_active_after_click"] = active_nav
     if active_nav != "审批中心":
-        raise AssertionError(f"侧栏选中态不对：{active_nav}")
+        raise AssertionError(f"顶栏选中态不对：{active_nav}")
 
     for path, name in [
         ("/chat", "对话"), ("/approvals", "审批中心"), ("/applications", "投递看板"),
@@ -149,7 +149,8 @@ with sync_playwright() as p:
 
     # 移动端：顶栏「菜单」打开抽屉，抽屉内可导航，且跳转后自动关闭
     page.goto(BASE + "/chat", wait_until="networkidle")
-    page.get_by_role("button", name="菜单").click()
+    # 「账号菜单」也含「菜单」二字，这里必须精确匹配
+    page.get_by_role("button", name="菜单", exact=True).click()
     drawer = page.locator(".el-drawer:visible")
     drawer.get_by_role("link", name="投递看板").click()
     page.wait_for_url("**/applications", timeout=10000)

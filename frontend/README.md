@@ -27,19 +27,21 @@ src/
 ├── main.ts              应用入口：pinia + router + Element Plus + 字体
 ├── App.vue              根组件（仅 router-view）
 ├── router/index.ts      路由表 + 未登录守卫
-├── stores/auth.ts       登录态（token 存 localStorage）
+├── stores/auth.ts       登录态（token 与邮箱存 localStorage）
+├── nav.ts               导航项与分组（顶栏胶囊导航与抽屉共用）
 ├── api/http.ts          axios 实例 + 拦截器（JWT / 解包 / 401）
 ├── style.css            视觉系统：设计 token、页面骨架原子类、Element Plus 覆盖
-├── layouts/AppLayout.vue 应用外壳（左侧栏；≤900px 换成顶栏 + 抽屉）
-├── components/SideNav.vue 侧栏导航（分组文字链接 + 账号 / 退出）
+├── layouts/AppLayout.vue 应用外壳（白色顶栏 + 胶囊导航 + 账号下拉 + 页脚 + 悬浮助手入口）
+├── components/NavMenu.vue 窄屏抽屉导航（分组 + 账号 / 退出）
 ├── composables/useMediaQuery.ts 窄屏结构切换
+├── composables/useLogout.ts     退出登录（二次确认 → 清登录态 → 回登录页）
 └── views/               页面：登录 / 对话 / 审批中心 / 投递看板 / 求职画像 / 面试模拟 / 知识库 / 账号
 ```
 
 ## 界面与验证
 
-- 视觉取向：安静的工作台——暖灰底 + 墨色主操作，品牌蓝只用于链接、选中态与焦点；细边框优先于阴影，不用渐变、发光、毛玻璃和表情符号。改样式先动 `src/style.css` 里的 token。
-- 响应式：≤900px 侧栏换成顶栏 + 抽屉；≤720px 表格换成卡片列表。
+- 视觉取向：白色顶栏 + 胶囊导航、品牌蓝主操作、冷白底上的白色圆角卡片、深色页脚。不用渐变文字、发光、毛玻璃、表情符号和星光类图标；线性图标只出现在导航、入口与状态上。改样式先动 `src/style.css` 里的 token。
+- 响应式：≤1000px 收起胶囊导航改用「菜单」抽屉，对话页改为整页滚动；≤720px 表格换成卡片列表。
 - `e2e/smoke.py`：Playwright 冒烟（需后端可访问），用环境变量 `JOBPILOT_FE_URL`、`JOBPILOT_BROWSER_PATH`、`JOBPILOT_E2E_SHOTS` 指定前端地址、浏览器路径与截图目录。
 
 ## 当前状态

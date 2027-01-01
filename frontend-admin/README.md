@@ -35,8 +35,8 @@ src/
 ├── stores/auth.ts         管理登录态（token 存 localStorage，key 与用户端不同）
 ├── api/http.ts            axios 实例 + 拦截器（管理令牌 / 解包 / 401 回登录）
 ├── api/admin.ts           管理端接口封装
-├── style.css              视觉系统（与用户端 frontend/src/style.css 同一套 token，改一处记得同步另一处）
-├── layouts/AdminLayout.vue 管理外壳（左侧栏；≤900px 换成顶栏 + 抽屉）
+├── style.css              视觉系统（与用户端 frontend/src/style.css 同一套 token 与原子类，改一处记得同步另一处）
+├── layouts/AdminLayout.vue 管理外壳（白色顶栏 + 左侧栏；≤900px 侧栏换成抽屉）
 ├── components/AdminNav.vue 侧栏导航（公司与岗位 / 平台面经 + 退出登录）
 ├── composables/useMediaQuery.ts 窄屏结构切换（≤720px 表格换成卡片）
 └── views/

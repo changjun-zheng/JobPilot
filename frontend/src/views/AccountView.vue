@@ -147,7 +147,7 @@ onMounted(load)
         <el-table-column type="expand">
           <template #default="{ row }">
             <div class="scenarios">
-              <el-table v-if="row.scenarios.length" :data="row.scenarios" size="small">
+              <el-table v-if="row.scenarios.length" :data="row.scenarios" size="small" class="is-plain">
                 <el-table-column label="场景">
                   <template #default="{ row: sc }">{{ SCEN_LABEL[sc.scenario] ?? sc.scenario }}</template>
                 </el-table-column>
@@ -227,15 +227,11 @@ onMounted(load)
   max-width: 280px;
 }
 
-/* 统计块：单容器 + 1px 间隙分隔，不做彩色卡片 */
+/* 统计块：三张并排的小卡 */
 .stats {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.7fr);
-  gap: 1px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--border);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
 }
 
 .stat {
@@ -243,7 +239,10 @@ onMounted(load)
   flex-direction: column;
   gap: 6px;
   padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .stat-label {
@@ -254,7 +253,7 @@ onMounted(load)
 .stat-value {
   color: var(--text);
   font-size: 24px;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.01em;
 }
@@ -272,18 +271,18 @@ onMounted(load)
 }
 
 .quota-bar {
-  height: 4px;
+  height: 6px;
   margin-top: 2px;
   overflow: hidden;
-  border-radius: 2px;
+  border-radius: 3px;
   background: var(--surface-3);
 }
 
 .quota-bar span {
   display: block;
   height: 100%;
-  border-radius: 2px;
-  background: var(--text);
+  border-radius: 3px;
+  background: var(--accent);
   transition: width 0.3s ease;
 }
 
@@ -303,6 +302,8 @@ onMounted(load)
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .data-row {

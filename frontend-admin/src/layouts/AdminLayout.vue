@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { Menu } from '@element-plus/icons-vue'
 import AdminNav from '@/components/AdminNav.vue'
 
 const drawerOpen = ref(false)
@@ -7,26 +8,34 @@ const drawerOpen = ref(false)
 
 <template>
   <div class="shell">
-    <aside class="sidebar">
-      <AdminNav />
-    </aside>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <router-link class="brand" to="/companies">
+          <img class="brand-mark" src="/brand/favicon-64x64.png" alt="" width="28" height="28" />
+          <span class="brand-name">Job<b>Pilot</b></span>
+          <span class="admin-tag">管理后台</span>
+        </router-link>
 
-    <header class="mobile-bar">
-      <div class="mobile-brand">
-        <img src="/brand/favicon-64x64.png" alt="" width="26" height="26" />
-        <span>Job<b>Pilot</b></span>
-        <span class="admin-tag">管理后台</span>
+        <button type="button" class="menu-btn" aria-label="菜单" @click="drawerOpen = true">
+          <el-icon><Menu /></el-icon>
+          <span>菜单</span>
+        </button>
       </div>
-      <button type="button" class="menu-btn" @click="drawerOpen = true">菜单</button>
     </header>
 
-    <main class="main">
-      <div class="sheet">
-        <router-view />
-      </div>
-    </main>
+    <div class="body">
+      <aside class="sidebar">
+        <AdminNav />
+      </aside>
 
-    <el-drawer v-model="drawerOpen" direction="ltr" size="256px" :with-header="false">
+      <main class="main">
+        <div class="container">
+          <router-view />
+        </div>
+      </main>
+    </div>
+
+    <el-drawer v-model="drawerOpen" direction="ltr" size="264px" :with-header="false">
       <AdminNav @navigate="drawerOpen = false" />
     </el-drawer>
   </div>
@@ -34,115 +43,130 @@ const drawerOpen = ref(false)
 
 <style scoped>
 .shell {
-  display: grid;
-  grid-template-columns: 232px minmax(0, 1fr);
-  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
   background: var(--bg);
 }
 
-.sidebar {
-  min-height: 0;
-  padding: 14px 12px;
-  border-right: 1px solid var(--border);
-  overflow-y: auto;
-}
+/* ── 顶栏 ─────────────────────────────────────────────── */
 
-.main {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  padding: 8px 8px 8px 0;
-}
-
-.sheet {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  border-bottom: 1px solid var(--border);
   background: var(--surface);
-  overflow-y: auto;
 }
 
-.mobile-bar {
-  display: none;
-}
-
-.mobile-brand {
+.topbar-inner {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  height: 56px;
+  padding: 0 24px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   color: var(--text);
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-decoration: none;
 }
 
-.mobile-brand img {
+.brand-mark {
   display: block;
+  width: 28px;
+  height: 28px;
 }
 
-.mobile-brand b {
+.brand-name b {
   color: var(--accent);
-  font-weight: 600;
+  font-weight: 700;
 }
 
+/* 管理端与用户端的区分只靠这一枚中性标签，不另起一套颜色 */
 .admin-tag {
-  padding: 2px 6px;
-  border: 1px solid #ecd9b8;
-  border-radius: 5px;
-  background: #fdf7ec;
-  color: #a15c07;
-  font-size: 11px;
-  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0;
 }
 
 .menu-btn {
-  height: 32px;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
   padding: 0 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  border-radius: 999px;
   background: var(--surface);
-  color: var(--text);
-  font-size: 13px;
+  color: var(--text-2);
+  font-size: 13.5px;
+  font-weight: 500;
   cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 
 .menu-btn:hover {
   background: var(--surface-2);
+  color: var(--text);
 }
 
+/* ── 主体 ─────────────────────────────────────────────── */
+
+.body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 224px minmax(0, 1fr);
+  min-height: 0;
+}
+
+.sidebar {
+  padding: 16px 12px;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.main {
+  min-width: 0;
+}
+
+.container {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 28px 32px 48px;
+}
+
+/* 侧栏收起后导航进抽屉 */
 @media (max-width: 900px) {
-  .shell {
-    display: flex;
-    flex-direction: column;
-    height: auto;
-    min-height: 100vh;
+  .topbar-inner {
+    padding: 0 16px;
+  }
+
+  /* 侧栏只是 display:none 时，224px 的轨道还在，内容区会被挤成一条窄缝 */
+  .body {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .sidebar {
     display: none;
   }
 
-  .mobile-bar {
-    position: sticky;
-    top: 0;
-    z-index: 20;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 10px 16px;
-    border-bottom: 1px solid var(--border);
-    background: var(--surface);
+  .menu-btn {
+    display: inline-flex;
   }
 
-  .main {
-    flex: 1;
-    padding: 0;
-  }
-
-  .sheet {
-    border: none;
-    border-radius: 0;
+  .container {
+    padding: 20px 16px 40px;
   }
 }
 </style>

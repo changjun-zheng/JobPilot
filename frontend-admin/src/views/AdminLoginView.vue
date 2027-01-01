@@ -95,40 +95,43 @@ async function submit() {
 
 .auth-card {
   width: 100%;
-  max-width: 380px;
-  padding: 30px 30px 26px;
+  max-width: 400px;
+  padding: 32px 32px 28px;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 18px;
   background: var(--surface);
+  box-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.12), var(--shadow-card);
 }
 
 .auth-brand {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .auth-brand img {
   display: block;
+  width: 40px;
+  height: 40px;
 }
 
 .auth-brand b {
   color: var(--accent);
-  font-weight: 600;
+  font-weight: 700;
 }
 
+/* 管理端与用户端的区分只靠这一枚中性标签 */
 .admin-tag {
   margin-left: 2px;
-  padding: 3px 8px;
-  border: 1px solid #ecd9b8;
-  border-radius: 6px;
-  background: #fdf7ec;
-  color: #a15c07;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--text-2);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: 0;
 }
 
@@ -140,7 +143,7 @@ async function submit() {
 
 .submit {
   width: 100%;
-  height: 40px;
+  height: 42px;
   margin-top: 4px;
 }
 

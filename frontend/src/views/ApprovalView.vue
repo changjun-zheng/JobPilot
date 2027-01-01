@@ -287,7 +287,12 @@ onMounted(load)
   gap: 10px;
   padding: 12px 14px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 10px;
+  transition: border-color 0.12s ease;
+}
+
+.candidate:hover {
+  border-color: var(--accent-border);
 }
 
 .candidate :deep(.el-checkbox) {

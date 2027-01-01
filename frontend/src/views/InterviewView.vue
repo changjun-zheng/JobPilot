@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Aim, Lightning, Notebook, Top } from '@element-plus/icons-vue'
 import { approveDraft } from '@/api/agent'
 import {
   answerInterview,
@@ -198,9 +199,9 @@ function restart() {
 
     <!-- 设置 -->
     <div v-if="stage === 'setup'" class="setup">
-      <div>
-        <h2 class="section-title">开始一场模拟面试</h2>
-        <p class="note">基于你的简历与所选公司的面经提问；选多家会取最高难度、混成一套题。</p>
+      <div class="panel panel-pad">
+        <h2 class="panel-title">开始一场模拟面试</h2>
+        <p class="note setup-note">基于你的简历与所选公司的面经提问；选多家会取最高难度、混成一套题。</p>
         <el-form label-position="top" class="form-grid" @submit.prevent="begin">
           <el-form-item label="目标岗位">
             <el-select
@@ -241,23 +242,32 @@ function restart() {
         </div>
       </div>
 
-      <aside class="setup-aside">
-        <h2 class="section-title">面试怎么进行</h2>
-        <ol class="uses">
+      <aside class="panel panel-pad setup-aside">
+        <h2 class="panel-title">面试怎么进行</h2>
+        <ul class="feature-list">
           <li>
-            <strong>基础题</strong>
-            <span>确认岗位相关的基本功</span>
+            <span class="feature-icon" aria-hidden="true"><el-icon><Notebook /></el-icon></span>
+            <div>
+              <strong>基础题</strong>
+              <span>确认岗位相关的基本功</span>
+            </div>
           </li>
           <li>
-            <strong>项目深挖</strong>
-            <span>围绕简历里的项目追问细节</span>
+            <span class="feature-icon" aria-hidden="true"><el-icon><Aim /></el-icon></span>
+            <div>
+              <strong>项目深挖</strong>
+              <span>围绕简历里的项目追问细节</span>
+            </div>
           </li>
           <li>
-            <strong>压力面</strong>
-            <span>连续质疑与反问，考察临场反应</span>
+            <span class="feature-icon" aria-hidden="true"><el-icon><Lightning /></el-icon></span>
+            <div>
+              <strong>压力面</strong>
+              <span>连续质疑与反问，考察临场反应</span>
+            </div>
           </li>
-        </ol>
-        <p class="note">也可以随时提前结束并出报告。</p>
+        </ul>
+        <p class="note aside-note">也可以随时提前结束并出报告。</p>
       </aside>
     </div>
 
@@ -280,7 +290,9 @@ function restart() {
             :class="m.role === 'CANDIDATE' ? 'user' : 'assistant'"
           >
             <span class="turn-label">{{ m.role === 'CANDIDATE' ? '你' : '面试官' }}</span>
-            <div class="turn-text">{{ m.content }}</div>
+            <div class="bubble">
+              <div class="turn-text">{{ m.content }}</div>
+            </div>
           </div>
         </div>
       </div>
@@ -297,7 +309,10 @@ function restart() {
           />
           <div class="composer-foot">
             <span class="composer-hint">Enter 发送 · Shift + Enter 换行</span>
-            <el-button type="primary" :loading="loading" @click="send">发送</el-button>
+            <el-button type="primary" :loading="loading" @click="send">
+              <el-icon v-if="!loading"><Top /></el-icon>
+              发送
+            </el-button>
           </div>
         </div>
       </div>
@@ -305,10 +320,10 @@ function restart() {
 
     <!-- 报告 -->
     <div v-else class="report">
-      <section>
-        <h2 class="section-title">评估报告</h2>
+      <section class="panel panel-pad">
+        <h2 class="panel-title">评估报告</h2>
         <p class="report-summary">{{ report?.report.summary }}</p>
-        <el-table v-if="report?.report.dimensions.length" :data="report.report.dimensions">
+        <el-table v-if="report?.report.dimensions.length" class="is-plain" :data="report.report.dimensions">
           <el-table-column label="维度" prop="name" width="160" />
           <el-table-column label="点评" prop="comment" />
           <el-table-column label="评分" width="90" align="right">
@@ -319,9 +334,9 @@ function restart() {
         </el-table>
       </section>
 
-      <section>
-        <h2 class="section-title">值得长期记住的弱点</h2>
-        <p class="note">勾选需要写入长期记忆的内容，后续练习会更有针对性。</p>
+      <section class="panel panel-pad">
+        <h2 class="panel-title">值得长期记住的弱点</h2>
+        <p class="note setup-note">勾选需要写入长期记忆的内容，后续练习会更有针对性。</p>
         <template v-if="report && report.candidateIds.length">
           <el-checkbox-group v-model="selected" class="weak-list">
             <div v-for="(w, i) in report.report.weaknesses" :key="i" class="weak">
@@ -349,8 +364,8 @@ function restart() {
 
 .setup {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 280px;
-  gap: 40px;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 20px;
   align-items: start;
 }
 
@@ -377,17 +392,24 @@ function restart() {
   flex-wrap: wrap;
 }
 
+.setup-note {
+  margin-top: 6px;
+}
+
+/* 顶栏是吸顶的，侧栏吸顶位置要让出顶栏高度 */
 .setup-aside {
   position: sticky;
-  top: 0;
-  padding-left: 24px;
-  border-left: 1px solid var(--border);
+  top: 84px;
+}
+
+.aside-note {
+  margin-top: 18px;
 }
 
 /* ── 面试对话 ─────────────────────────────────────────── */
 
 .page.is-thread {
-  height: 100%;
+  height: calc(100vh - 64px);
   padding-bottom: 24px;
 }
 
@@ -399,6 +421,8 @@ function restart() {
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .thread-bar {
@@ -406,7 +430,7 @@ function restart() {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 12px 8px 18px;
+  padding: 10px 12px 10px 20px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -417,14 +441,14 @@ function restart() {
 
 .progress {
   flex-shrink: 0;
-  height: 2px;
+  height: 3px;
   background: var(--surface-3);
 }
 
 .progress span {
   display: block;
   height: 100%;
-  background: var(--text);
+  background: var(--accent);
   transition: width 0.3s ease;
 }
 
@@ -437,18 +461,18 @@ function restart() {
 
 .messages-inner {
   width: 100%;
-  max-width: 760px;
+  max-width: 820px;
   margin: 0 auto;
 }
 
 .composer-area {
   flex-shrink: 0;
-  padding: 12px 24px 18px;
+  padding: 8px 24px 18px;
   border-top: 1px solid var(--border);
 }
 
 .composer-area .composer {
-  max-width: 760px;
+  max-width: 820px;
   margin: 0 auto;
 }
 
@@ -457,14 +481,16 @@ function restart() {
 .report {
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 20px;
 }
 
 .report-summary {
   max-width: 76ch;
-  margin-bottom: 16px;
-  padding-left: 16px;
-  border-left: 2px solid var(--border-strong);
+  margin: 12px 0 16px;
+  padding: 12px 16px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--accent-soft);
   color: var(--text);
   font-size: 14px;
   line-height: 1.8;
@@ -489,7 +515,12 @@ function restart() {
   gap: 4px 12px;
   padding: 12px 14px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 10px;
+  transition: border-color 0.12s ease;
+}
+
+.weak:hover {
+  border-color: var(--accent-border);
 }
 
 .weak :deep(.el-checkbox) {
@@ -523,39 +554,36 @@ function restart() {
 @media (max-width: 1080px) {
   .setup {
     grid-template-columns: 1fr;
-    gap: 24px;
   }
 
   .setup-aside {
     position: static;
-    padding-top: 20px;
-    padding-left: 0;
-    border-top: 1px solid var(--border);
-    border-left: none;
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1000px) {
   .page.is-thread {
     height: auto;
     padding-bottom: 0;
   }
 
   .interview-thread {
-    min-height: calc(100vh - 60px);
+    min-height: calc(100vh - 56px);
+    overflow: visible;
     border: none;
     border-radius: 0;
+    box-shadow: none;
   }
 
   .messages {
-    padding: 18px 16px;
+    padding: 18px 0;
     overflow: visible;
   }
 
   .composer-area {
     position: sticky;
     bottom: 0;
-    padding: 10px 16px 14px;
+    padding: 10px 0 14px;
     background: var(--surface);
   }
 }

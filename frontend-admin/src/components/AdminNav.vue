@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
+import { DocumentChecked, OfficeBuilding, SwitchButton } from '@element-plus/icons-vue'
 import { useAdminAuthStore } from '@/stores/auth'
 
 /** 父级（移动端抽屉）用来在跳转后关闭自己 */
@@ -11,8 +12,8 @@ const router = useRouter()
 const auth = useAdminAuthStore()
 
 const items = [
-  { to: '/companies', label: '公司与岗位' },
-  { to: '/documents', label: '平台面经' },
+  { to: '/companies', label: '公司与岗位', icon: OfficeBuilding },
+  { to: '/documents', label: '平台面经', icon: DocumentChecked },
 ]
 
 const isActive = (path: string) => route.path === path
@@ -31,109 +32,76 @@ async function logout() {
 </script>
 
 <template>
-  <div class="side-nav">
-    <div class="brand">
-      <img class="brand-mark" src="/brand/favicon-64x64.png" alt="" width="28" height="28" />
-      <span>Job<b>Pilot</b></span>
-      <span class="admin-tag">管理后台</span>
-    </div>
+  <nav class="side-nav" aria-label="主导航">
+    <router-link
+      v-for="item in items"
+      :key="item.to"
+      :to="item.to"
+      class="nav-item"
+      :class="{ active: isActive(item.to) }"
+      @click="emit('navigate')"
+    >
+      <el-icon><component :is="item.icon" /></el-icon>
+      <span>{{ item.label }}</span>
+    </router-link>
 
-    <nav class="nav" aria-label="主导航">
-      <router-link
-        v-for="item in items"
-        :key="item.to"
-        :to="item.to"
-        class="nav-item"
-        :class="{ active: isActive(item.to) }"
-        @click="emit('navigate')"
-      >
-        {{ item.label }}
-      </router-link>
-    </nav>
-
-    <div class="nav-foot">
-      <button type="button" class="nav-item nav-btn" @click="logout">退出登录</button>
-    </div>
-  </div>
+    <button type="button" class="nav-item nav-btn" @click="logout">
+      <el-icon><SwitchButton /></el-icon>
+      <span>退出登录</span>
+    </button>
+  </nav>
 </template>
 
 <style scoped>
 .side-nav {
   display: flex;
   flex-direction: column;
-  height: 100%;
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 4px 8px 16px;
-  color: var(--text);
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.brand-mark {
-  display: block;
-  width: 28px;
-  height: 28px;
-}
-
-.brand b {
-  color: var(--accent);
-  font-weight: 600;
-}
-
-/* 管理端与用户端唯一的颜色差异：这一枚暖色标签 */
-.admin-tag {
-  padding: 2px 6px;
-  border: 1px solid #ecd9b8;
-  border-radius: 5px;
-  background: #fdf7ec;
-  color: #a15c07;
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0;
-}
-
-.nav {
-  display: flex;
-  flex-direction: column;
   gap: 2px;
+  height: 100%;
 }
 
 .nav-item {
   display: flex;
   align-items: center;
+  gap: 10px;
   width: 100%;
-  height: 34px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius);
+  height: 38px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 10px;
   background: none;
   color: var(--text-2);
-  font-size: 13.5px;
+  font-size: 14px;
+  font-weight: 500;
   text-align: left;
   text-decoration: none;
   cursor: pointer;
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 
+.nav-item .el-icon {
+  color: var(--text-3);
+  font-size: 17px;
+  transition: color 0.12s ease;
+}
+
 .nav-item:hover {
-  background: rgba(23, 23, 26, 0.05);
+  background: var(--surface-3);
   color: var(--text);
 }
 
 .nav-item.active {
-  border-color: var(--border);
-  background: var(--surface);
-  color: var(--text);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
   font-weight: 600;
 }
 
+.nav-item.active .el-icon {
+  color: var(--accent);
+}
+
 .nav-btn {
+  margin-top: auto;
   color: var(--text-3);
 }
 
@@ -141,12 +109,7 @@ async function logout() {
   color: var(--danger);
 }
 
-.nav-foot {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-top: auto;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
+.nav-btn:hover .el-icon {
+  color: var(--danger);
 }
 </style>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Plus } from '@element-plus/icons-vue'
 import {
   createApplication,
   deleteApplication,
@@ -193,7 +194,10 @@ onMounted(load)
       </div>
       <div class="page-actions">
         <el-button :loading="loading" @click="load">刷新</el-button>
-        <el-button type="primary" @click="openCreate">新增投递</el-button>
+        <el-button type="primary" @click="openCreate">
+          <el-icon><Plus /></el-icon>
+          新增投递
+        </el-button>
       </div>
     </div>
 
@@ -353,15 +357,11 @@ onMounted(load)
 </template>
 
 <style scoped>
-/* 汇总条：单一容器内用 1px 间隙画出分隔线，点哪一格就按哪个状态筛 */
+/* 状态汇总：每格一张小卡，点哪张就按哪个状态筛；选中格用品牌蓝描边 + 浅蓝底 */
 .summary {
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
-  gap: 1px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--border);
+  gap: 12px;
 }
 
 .summary-item {
@@ -369,19 +369,23 @@ onMounted(load)
   flex-direction: column;
   gap: 6px;
   padding: 14px 16px;
-  border: none;
+  border: 1px solid var(--border);
+  border-radius: 12px;
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.12s ease;
+  transition: border-color 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
 }
 
 .summary-item:hover {
-  background: var(--surface-2);
+  border-color: var(--border-strong);
 }
 
 .summary-item.active {
-  background: var(--surface-3);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
 }
 
 .summary-label {
@@ -390,16 +394,20 @@ onMounted(load)
 }
 
 .summary-item.active .summary-label {
-  color: var(--text);
+  color: var(--accent-strong);
   font-weight: 600;
 }
 
 .summary-count {
   color: var(--text);
   font-size: 22px;
-  font-weight: 600;
-  line-height: 1.1;
+  font-weight: 700;
+  line-height: 1.15;
   letter-spacing: -0.01em;
+}
+
+.summary-item.active .summary-count {
+  color: var(--accent-strong);
 }
 
 .form-grid {
