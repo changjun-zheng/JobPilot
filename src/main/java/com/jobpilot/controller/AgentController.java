@@ -5,6 +5,8 @@ import com.jobpilot.agent.AgentRunner;
 import com.jobpilot.agent.ApprovalDraftService;
 import com.jobpilot.agent.ApprovalExecutionService;
 import com.jobpilot.agent.definition.AgentDefinition;
+import com.jobpilot.agent.guard.GuardrailEvent;
+import com.jobpilot.ai.Citation;
 import com.jobpilot.common.ApiException;
 import com.jobpilot.common.ApiResponse;
 import com.jobpilot.common.ErrorCode;
@@ -95,13 +97,18 @@ public class AgentController {
             String finishReason,
             List<StepView> steps,
             /** 待审批草稿 ID；非空表示本轮因 HITL 结束，副作用尚未执行 */
-            List<String> draftIds
+            List<String> draftIds,
+            /** 护栏事件（P0-d）；无事件为空列表 */
+            List<GuardrailEvent> guardrailEvents,
+            /** 本轮证据引用（全局顺序，P0-d） */
+            List<Citation> citations
     ) {
 
         static RunResponse from(AgentRunner.RunResult result) {
             return new RunResponse(result.traceId(), result.conversationId(), result.agentId(),
                     result.answer(), result.finishReason().name(),
-                    result.steps().stream().map(StepView::from).toList(), result.draftIds());
+                    result.steps().stream().map(StepView::from).toList(), result.draftIds(),
+                    result.guardrailEvents(), result.citations());
         }
     }
 
