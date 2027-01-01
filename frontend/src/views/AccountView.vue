@@ -4,8 +4,10 @@ import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { getUsageSummary, type UsageSummary } from '@/api/usage'
 import { exportMyData } from '@/api/export'
+import { getQuota, type QuotaStatus } from '@/api/quota'
 
 const summary = ref<UsageSummary>()
+const quota = ref<QuotaStatus>()
 const loading = ref(false)
 const exporting = ref(false)
 const range = ref<[string, string] | null>(null)
@@ -37,6 +39,7 @@ async function load() {
       params.to = range.value[1]
     }
     summary.value = await getUsageSummary(params)
+    quota.value = await getQuota()
   } catch {
     /* 拦截器已提示 */
   } finally {
@@ -159,11 +162,15 @@ onMounted(load)
       />
       <el-alert
         class="note"
-        type="warning"
+        :type="quota?.exceeded ? 'error' : 'info'"
         :closable="false"
         show-icon
-        title="配额与限流属 I-5"
-        description="阈值需真实用量数据校准，本期只做「可归集」。"
+        :title="
+          quota?.dailyLimit
+            ? `今日 token 配额：已用 ${quota?.usedTokens.toLocaleString('zh-CN')} / ${quota.dailyLimit.toLocaleString('zh-CN')}，剩余 ${quota.remainingTokens.toLocaleString('zh-CN')}`
+            : '今日 token 配额：已关闭上限（不限量）'
+        "
+        description="每日 0 点重置；超出上限后 Agent 对话返回 429。"
       />
     </el-card>
 

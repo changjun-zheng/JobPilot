@@ -67,6 +67,7 @@ public class AgentController {
     private final AgentStreamExecutor agentStreamExecutor;
     private final AgentStreamProperties streamProperties;
     private final InputGuardrail inputGuardrail;
+    private final com.jobpilot.usage.QuotaService quotaService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Autowired
@@ -76,7 +77,8 @@ public class AgentController {
                            MemoryService memoryService,
                            AgentStreamExecutor agentStreamExecutor,
                            AgentStreamProperties streamProperties,
-                           InputGuardrail inputGuardrail) {
+                           InputGuardrail inputGuardrail,
+                           com.jobpilot.usage.QuotaService quotaService) {
         this.agentChatService = agentChatService;
         this.approvalExecutionService = approvalExecutionService;
         this.approvalDraftService = approvalDraftService;
@@ -84,6 +86,19 @@ public class AgentController {
         this.agentStreamExecutor = agentStreamExecutor;
         this.streamProperties = streamProperties;
         this.inputGuardrail = inputGuardrail;
+        this.quotaService = quotaService;
+    }
+
+    /** 兼容既有单测（7 参；不启用配额检查） */
+    public AgentController(AgentChatService agentChatService,
+                           ApprovalExecutionService approvalExecutionService,
+                           ApprovalDraftService approvalDraftService,
+                           MemoryService memoryService,
+                           AgentStreamExecutor agentStreamExecutor,
+                           AgentStreamProperties streamProperties,
+                           InputGuardrail inputGuardrail) {
+        this(agentChatService, approvalExecutionService, approvalDraftService, memoryService,
+                agentStreamExecutor, streamProperties, inputGuardrail, null);
     }
 
     /** 旧 4 参构造器（兼容既有单测；流式端点需要完整依赖，由 Spring 注入 7 参构造器） */
@@ -212,6 +227,9 @@ public class AgentController {
     /** 发起一次 Agent 对话；模型自行决定是否调用工具。会话持久化在 AgentChatService 内编排 */
     @PostMapping("/run")
     public ApiResponse<RunResponse> run(@RequestBody @Validated RunRequest request) {
+        if (quotaService != null) {
+            quotaService.assertWithinQuota();
+        }
         return ApiResponse.ok(RunResponse.from(
                 agentChatService.chat(request.conversationId(), request.agentId(), request.message())));
     }
@@ -227,6 +245,9 @@ public class AgentController {
             throw new IllegalStateException("流式对话依赖未装配");
         }
         inputGuardrail.check(userId, request.message(), GuardScene.AGENT_CHAT);
+        if (quotaService != null) {
+            quotaService.assertWithinQuota();
+        }
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         SseEmitter emitter = new SseEmitter(streamProperties.timeout().toMillis());
         SseAgentRunSink sink = new SseAgentRunSink(emitter, objectMapper);

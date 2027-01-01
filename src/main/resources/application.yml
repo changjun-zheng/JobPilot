@@ -75,6 +75,9 @@ mybatis-plus:
     map-underscore-to-camel-case: true
 
 jobpilot:
+  quota:
+    # 每日 token 配额（I-5）；<=0 关闭限额（仅本地/测试）。默认 50,000。
+    daily-token-limit: ${JOBPILOT_QUOTA_DAILY_TOKEN_LIMIT:50000}
   agent:
     # I-2 ReAct runner 预算与超时（ARCHITECTURE §6）
     max-iterations: 5
