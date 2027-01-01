@@ -5,3 +5,4 @@
 {"name":"analyze-job-description","query":"分析岗位匹配度，看看这份 JD 的岗位要求","expected":"job_description_analyze"}
 {"name":"create-memory-candidate","query":"记住我的偏好，帮我复盘一下表达问题","expected":"memory_candidate_create"}
 {"name":"save-jd-analysis","query":"把这份分析存进知识库","expected":"save_jd_analysis_to_kb"}
+{"name":"delegate-to-specialist","query":"把整理记忆的任务委托给记忆整理师","expected":"delegate_to_agent"}

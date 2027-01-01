@@ -134,7 +134,7 @@ class AgentOfflineEvalTest {
         return OfflineEvalSupport.score(category, results);
     }
 
-    /** 内置 8 工具目录快照（测试夹具，不启动 Spring 容器）。 */
+    /** 内置 9 工具目录快照（测试夹具，不启动 Spring 容器）。 */
     private static List<AgentTool> catalog() {
         return List.of(
                 evalTool("application_create", "记录一条新的求职投递",
@@ -145,6 +145,8 @@ class AgentOfflineEvalTest {
                         List.of("投了多少", "多少家", "多少个", "总共", "一共", "统计"), false),
                 evalTool("application_update", "更新投递状态与面试进展",
                         List.of("面试了", "状态改成", "更新状态", "推进状态", "修改投递"), false),
+                evalTool("delegate_to_agent", "把独立子任务委托给专家子 Agent",
+                        List.of("委托", "子智能体", "子 Agent", "交给", "转交", "记忆整理", "模拟面试", "面试题", "delegate"), false),
                 evalTool("job_description_analyze", "分析岗位 JD 与匹配度",
                         List.of("jd", "岗位要求", "职位描述", "分析岗位", "匹配度"), false),
                 evalTool("knowledge_search", "检索个人知识库与项目经历材料",

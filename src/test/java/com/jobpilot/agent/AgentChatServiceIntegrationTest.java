@@ -123,6 +123,49 @@ public class AgentChatServiceIntegrationTest extends MySqlIntegrationTestBase {
                 .isInstanceOf(ApiException.class);
     }
 
+    @Test
+    void jobCopilotDelegatesSubtaskToSpecialistInIsolatedContext() {
+        when(chatPort.chat(any())).thenAnswer(invocation -> {
+            ChatRequest request = invocation.getArgument(0);
+            boolean hasDelegateTool = request.tools().stream()
+                    .anyMatch(tool -> "delegate_to_agent".equals(tool.name()));
+            boolean hasToolResult = request.messages().stream()
+                    .anyMatch(message -> message instanceof com.jobpilot.ai.AgentMessage.ToolResult);
+            if (hasDelegateTool && !hasToolResult) {
+                return new ChatCompletion("", List.of(new com.jobpilot.ai.ToolCall(
+                        "call-1", "delegate_to_agent",
+                        "{\"agentId\":\"memory_curator\",\"task\":\"从用户输入整理偏好：偏好杭州\"}")),
+                        FinishReason.TOOL_CALLS, null, "test", "test-model");
+            }
+            if (hasDelegateTool) {
+                return new ChatCompletion("已委托整理偏好", List.of(), FinishReason.STOP,
+                        null, "test", "test-model");
+            }
+            // 子 Agent（memory_curator）请求：只有自己的提示词与任务，不含父 Agent 的工具与用户原话
+            assertThat(request.tools()).extracting(com.jobpilot.ai.ToolDefinition::name)
+                    .doesNotContain("delegate_to_agent");
+            return new ChatCompletion("子 Agent 结果：偏好杭州", List.of(), FinishReason.STOP,
+                    null, "test", "test-model");
+        });
+
+        AgentRunner.RunResult result = agentChatService.chat(null, "job_copilot",
+                "请把整理记忆的任务委托给记忆整理师");
+
+        assertThat(result.agentId()).isEqualTo("job_copilot");
+        assertThat(result.answer()).isEqualTo("已委托整理偏好");
+        assertThat(result.finishReason()).isEqualTo(FinishReason.STOP);
+        assertThat(result.steps()).anyMatch(step -> "tool".equals(step.kind())
+                && "delegate_to_agent".equals(step.name()) && "success".equals(step.status()));
+
+        ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
+        org.mockito.Mockito.verify(chatPort, org.mockito.Mockito.times(3)).chat(captor.capture());
+        ChatRequest childRequest = captor.getAllValues().get(1);
+        assertThat(childRequest.messages()).hasSize(2);
+        assertThat(childRequest.messages()).extracting(com.jobpilot.ai.AgentMessage::text)
+                .anyMatch(text -> text.contains("从用户输入整理偏好：偏好杭州"))
+                .noneMatch(text -> text.contains("请把整理记忆的任务委托给记忆整理师"));
+    }
+
     @TestConfiguration
     public static class TestPorts {
 
