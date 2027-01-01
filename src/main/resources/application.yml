@@ -100,6 +100,11 @@ jobpilot:
       summarize-keep-recent: 8
       max-related-memories: 6
       max-profile-memories: 5
+    # P1 动态工具裁剪（确定性词法打分，不额外调模型；只裁剪模型可见面，不改授权）
+    tools:
+      selection:
+        enabled: true
+        max-tools: 6
     # I-6 P0-d 输入/输出护栏
     guard:
       max-message-chars: 8000

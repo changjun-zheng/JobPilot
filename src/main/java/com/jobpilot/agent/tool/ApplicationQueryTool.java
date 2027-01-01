@@ -50,6 +50,12 @@ public class ApplicationQueryTool implements AgentTool {
     }
 
     @Override
+    public List<String> keywords() {
+        return List.of("投了哪些", "投递记录", "哪些投递", "查询投递", "跟进",
+                "列表", "进度", "查一下投递");
+    }
+
+    @Override
     public String inputSchema() {
         return INPUT_SCHEMA;
     }

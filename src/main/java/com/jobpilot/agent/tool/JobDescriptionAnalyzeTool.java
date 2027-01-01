@@ -70,6 +70,12 @@ public class JobDescriptionAnalyzeTool implements AgentTool {
     }
 
     @Override
+    public List<String> keywords() {
+        return List.of("jd", "岗位要求", "职位描述", "分析岗位", "匹配度",
+                "任职要求", "分析一下", "岗位分析");
+    }
+
+    @Override
     public String inputSchema() {
         return INPUT_SCHEMA;
     }

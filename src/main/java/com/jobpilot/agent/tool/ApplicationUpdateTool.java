@@ -9,6 +9,8 @@ import com.jobpilot.application.ApplicationService;
 import com.jobpilot.domain.ApplicationEntity;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
+
 /**
  * 更新投递记录（PRD-FP-2.2，低风险业务写入，无需审批——理由见 {@link ApplicationCreateTool}）。
  *
@@ -52,6 +54,12 @@ public class ApplicationUpdateTool implements AgentTool {
     public String description() {
         return "更新一条投递记录，常用于推进状态（如「那家已经面试了」→ INTERVIEWING）。"
                 + "不确定 ID 时先用 application_query 查出来。";
+    }
+
+    @Override
+    public List<String> keywords() {
+        return List.of("面试了", "状态改成", "更新状态", "推进状态", "修改投递",
+                "那家", "改成");
     }
 
     @Override

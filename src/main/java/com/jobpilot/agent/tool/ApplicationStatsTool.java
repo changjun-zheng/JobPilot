@@ -9,6 +9,7 @@ import com.jobpilot.application.ApplicationService;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -44,6 +45,12 @@ public class ApplicationStatsTool implements AgentTool {
     public String description() {
         return "按状态统计用户的投递数量，可按投递日期范围限定。"
                 + "用户问「我总共投了多少家」「有多少在面试」时使用。";
+    }
+
+    @Override
+    public List<String> keywords() {
+        return List.of("投了多少", "多少家", "多少个", "总共", "一共", "统计",
+                "数量", "总数", "多少在");
     }
 
     @Override

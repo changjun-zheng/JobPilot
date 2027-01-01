@@ -12,6 +12,8 @@ import com.jobpilot.agent.guard.GuardrailProperties;
 import com.jobpilot.agent.guard.OutputGuardrail;
 import com.jobpilot.agent.guard.UntrustedContent;
 import com.jobpilot.agent.stream.AgentRunSink;
+import com.jobpilot.agent.tool.ToolSelectionProperties;
+import com.jobpilot.agent.tool.ToolSelector;
 import com.jobpilot.common.RequestId;
 import com.jobpilot.config.AgentProperties;
 import com.jobpilot.security.UserContext;
@@ -31,6 +33,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 
 import com.jobpilot.ai.AgentMessage;
 import com.jobpilot.ai.ChatCompletion;
@@ -39,6 +42,7 @@ import com.jobpilot.ai.ChatRequest;
 import com.jobpilot.ai.Citation;
 import com.jobpilot.ai.FinishReason;
 import com.jobpilot.ai.ToolCall;
+import com.jobpilot.ai.ToolDefinition;
 import com.jobpilot.ai.ToolErrorCode;
 import com.jobpilot.ai.ToolExecutionContext;
 import com.jobpilot.ai.ToolExecutionResult;
@@ -77,6 +81,7 @@ public class AgentRunner {
     private final ContextAssembler contextAssembler;
     private final ContextProperties contextProperties;
     private final OutputGuardrail outputGuardrail;
+    private final ToolSelector toolSelector;
     private final ExecutorService llmExecutor;
 
     @Autowired
@@ -88,7 +93,8 @@ public class AgentRunner {
                        AgentRegistry agentRegistry,
                        ContextAssembler contextAssembler,
                        ContextProperties contextProperties,
-                       OutputGuardrail outputGuardrail) {
+                       OutputGuardrail outputGuardrail,
+                       ToolSelector toolSelector) {
         this.chatPort = chatPort;
         this.toolRegistry = toolRegistry;
         this.traceRecorder = traceRecorder;
@@ -98,8 +104,40 @@ public class AgentRunner {
         this.contextAssembler = contextAssembler;
         this.contextProperties = contextProperties;
         this.outputGuardrail = outputGuardrail;
+        this.toolSelector = toolSelector;
         this.llmExecutor = Executors.newCachedThreadPool(
                 new CustomizableThreadFactory("agent-llm-"));
+    }
+
+    /** 兼容构造器：使用默认护栏与动态工具裁剪配置 */
+    public AgentRunner(ChatPort chatPort,
+                       AgentToolRegistry toolRegistry,
+                       AgentTraceRecorder traceRecorder,
+                       UsageRecorder usageRecorder,
+                       AgentProperties props,
+                       AgentRegistry agentRegistry,
+                       ContextAssembler contextAssembler,
+                       ContextProperties contextProperties,
+                       OutputGuardrail outputGuardrail) {
+        this(chatPort, toolRegistry, traceRecorder, usageRecorder, props, agentRegistry,
+                contextAssembler, contextProperties, outputGuardrail,
+                new ToolSelector(toolRegistry, new ToolSelectionProperties()));
+    }
+
+    /** 测试/定制装配入口：直接指定动态工具裁剪配置。 */
+    AgentRunner(ChatPort chatPort,
+                AgentToolRegistry toolRegistry,
+                AgentTraceRecorder traceRecorder,
+                UsageRecorder usageRecorder,
+                AgentProperties props,
+                AgentRegistry agentRegistry,
+                ContextAssembler contextAssembler,
+                ContextProperties contextProperties,
+                OutputGuardrail outputGuardrail,
+                ToolSelectionProperties selectionProperties) {
+        this(chatPort, toolRegistry, traceRecorder, usageRecorder, props, agentRegistry,
+                contextAssembler, contextProperties, outputGuardrail,
+                new ToolSelector(toolRegistry, selectionProperties));
     }
 
     /** 兼容构造器：使用默保护栏配置 */
@@ -256,6 +294,19 @@ public class AgentRunner {
             traceRecorder.step(traceId, userId, 0, "system", "context-compaction", "ok",
                     0, compactionSummary(assembled), null, null);
         }
+        // P1 动态工具裁剪：只在 run 入口按本轮用户输入选一次，后续工具回填轮复用同一清单，
+        // 避免多轮之间工具 schema 抖动；执行授权仍由 executeTool 的 allowedTools 校验。
+        List<ToolDefinition> allowedDefinitions = toolRegistry.definitions(def.allowedTools());
+        List<ToolDefinition> offeredTools = toolSelector.select(allowedDefinitions, request.userMessage());
+        if (offeredTools.size() < allowedDefinitions.size()) {
+            List<String> selectedNames = offeredTools.stream().map(ToolDefinition::name).toList();
+            String dropped = allowedDefinitions.stream()
+                    .map(ToolDefinition::name)
+                    .filter(name -> !selectedNames.contains(name))
+                    .collect(Collectors.joining(","));
+            traceRecorder.step(traceId, userId, 0, "system", "tool-selection", "ok",
+                    0, "selected=" + offeredTools.size() + ";dropped=" + dropped, null, null);
+        }
 
         while (true) {
             if (iterations >= maxIterations) {
@@ -276,7 +327,7 @@ public class AgentRunner {
 
             ChatCompletion completion;
             try {
-                completion = callModel(history, def, events);
+                completion = callModel(history, offeredTools, events);
             } catch (Exception e) {
                 long cost = System.currentTimeMillis() - callStart;
                 traceRecorder.step(traceId, userId, iterations, "model", "unknown", "failed",
@@ -396,11 +447,11 @@ public class AgentRunner {
 
     /**
      * 模型调用：超时 + 有限重试（ARCHITECTURE §6：30 秒，重试 1 次）。
-     * 只下发当前 AgentDefinition 白名单里的工具定义。
+     * 下发 {@code offeredTools}：当前 Agent 白名单经动态裁剪后的工具定义。
      */
-    private ChatCompletion callModel(List<AgentMessage> history, AgentDefinition def,
+    private ChatCompletion callModel(List<AgentMessage> history, List<ToolDefinition> offeredTools,
                                      AgentRunSink sink) throws Exception {
-        ChatRequest request = new ChatRequest(history, toolRegistry.definitions(def.allowedTools()),
+        ChatRequest request = new ChatRequest(history, offeredTools,
                 props.model(), props.temperature(), props.maxTokens(), props.llmTimeout());
 
         Exception lastFailure = null;

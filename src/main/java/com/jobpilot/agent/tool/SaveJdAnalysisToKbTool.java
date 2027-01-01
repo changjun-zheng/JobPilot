@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -57,6 +58,12 @@ public class SaveJdAnalysisToKbTool implements AgentTool {
     @Override
     public String description() {
         return "把一份 JD 分析结果保存到用户知识库。会产生写入副作用，必须经用户审批后才真正执行。";
+    }
+
+    @Override
+    public List<String> keywords() {
+        return List.of("保存分析", "保存jd", "存进知识库", "保存到知识库",
+                "写入知识库", "保存下来");
     }
 
     @Override

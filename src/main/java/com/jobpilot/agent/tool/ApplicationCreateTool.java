@@ -9,6 +9,8 @@ import com.jobpilot.application.ApplicationService;
 import com.jobpilot.domain.ApplicationEntity;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
+
 /**
  * 创建投递记录（PRD-FP-2.2，低风险业务写入）。
  *
@@ -51,6 +53,12 @@ public class ApplicationCreateTool implements AgentTool {
     public String description() {
         return "创建一条投递记录。用户说「我投了某公司某岗位」「帮我记一下」时使用。"
                 + "创建前建议先用 application_query 查是否已存在同一岗位，避免重复录入。";
+    }
+
+    @Override
+    public List<String> keywords() {
+        return List.of("记录投递", "新增投递", "添加投递", "创建投递", "录入",
+                "记一下", "帮我记", "刚投");
     }
 
     @Override

@@ -83,6 +83,12 @@ public class MemoryCandidateCreateTool implements AgentTool {
     }
 
     @Override
+    public List<String> keywords() {
+        return List.of("记住", "偏好", "弱点", "复盘", "长期记忆", "候选记忆",
+                "计划", "表达问题");
+    }
+
+    @Override
     public String inputSchema() {
         return INPUT_SCHEMA;
     }

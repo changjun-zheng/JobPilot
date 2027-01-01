@@ -2,6 +2,12 @@ package com.jobpilot.agent;
 
 import com.jobpilot.agent.definition.AgentRegistry;
 import com.jobpilot.agent.stream.AgentRunSink;
+import com.jobpilot.agent.tool.ToolSelectionProperties;
+import com.jobpilot.agent.tool.ToolSelector;
+import com.jobpilot.agent.context.ContextAssembler;
+import com.jobpilot.agent.context.ContextProperties;
+import com.jobpilot.agent.guard.GuardrailProperties;
+import com.jobpilot.agent.guard.OutputGuardrail;
 import com.jobpilot.ai.AgentMessage;
 import com.jobpilot.ai.ChatCompletion;
 import com.jobpilot.ai.ChatDeltaListener;
@@ -648,6 +654,183 @@ class AgentRunnerTest {
 
         assertThat(result.answer()).isEqualTo("完整答案");
         assertThat(deltas).containsExactly("完整答案");
+    }
+
+    // ── P1 动态工具裁剪 ────────────────────────────────────────
+
+    @Test
+    void pruningOffersSelectedToolsOncePerRunAndRecordsTrace() {
+        List<SelectableTool> tools = new ArrayList<>();
+        tools.add(new SelectableTool("tool_a", "desc a", List.of(), false));
+        tools.add(new SelectableTool("tool_b", "desc b", List.of("多少家", "一共"), false));
+        tools.add(new SelectableTool("tool_c", "desc c", List.of(), false));
+        tools.add(new SelectableTool("tool_d", "desc d", List.of(), false));
+        tools.add(new SelectableTool("tool_e", "desc e", List.of(), false));
+        tools.add(new SelectableTool("tool_f", "desc f", List.of(), false));
+        tools.add(new SelectableTool("knowledge_search", "检索知识库", List.of(), true));
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(new ArrayList<>(tools));
+        runner = newSelectionRunner(toolRegistry, new ToolSelectionProperties(),
+                "tool_a", "tool_b", "tool_c", "tool_d", "tool_e", "tool_f", "knowledge_search");
+        when(chatPort.chat(any()))
+                .thenReturn(toolCallCompletion("c1", "tool_b", "{}"))
+                .thenReturn(completion("最终答案", List.of()));
+
+        AgentRunner.RunResult result = runner.run(
+                new AgentRunner.RunRequest("conv-1", "我一共投了多少家公司"));
+
+        assertThat(result.answer()).isEqualTo("最终答案");
+        ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(chatPort, times(2)).chat(captor.capture());
+        List<List<String>> offeredPerCall = captor.getAllValues().stream()
+                .map(req -> req.tools().stream().map(ToolDefinition::name).toList())
+                .toList();
+        assertThat(offeredPerCall).hasSize(2);
+        assertThat(offeredPerCall.get(0)).hasSize(6)
+                .contains("knowledge_search", "tool_b")
+                .doesNotContain("tool_f");
+        assertThat(offeredPerCall.get(1)).containsExactlyElementsOf(offeredPerCall.get(0));
+        assertThat(stepNames()).contains("tool-selection");
+        String selectionSummary = org.mockito.Mockito.mockingDetails(traceRecorder).getInvocations().stream()
+                .filter(inv -> inv.getMethod().getName().equals("step"))
+                .filter(inv -> "tool-selection".equals(inv.getArgument(4)))
+                .map(inv -> java.util.Objects.toString(inv.getArgument(7), ""))
+                .findFirst().orElse("");
+        assertThat(selectionSummary).contains("selected=6").contains("dropped=tool_f")
+                .doesNotContain("投了多少家公司");
+    }
+
+    @Test
+    void noPruningWithinLimitDoesNotRecordToolSelectionTrace() {
+        SelectableTool a = new SelectableTool("tool_a", "desc a", List.of(), false);
+        SelectableTool b = new SelectableTool("tool_b", "desc b", List.of(), false);
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(a, b));
+        runner = newSelectionRunner(toolRegistry, new ToolSelectionProperties(), "tool_a", "tool_b");
+        when(chatPort.chat(any())).thenReturn(completion("直接回答", List.of()));
+
+        runner.run(new AgentRunner.RunRequest("conv-1", "随便问问"));
+
+        ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(chatPort).chat(captor.capture());
+        assertThat(captor.getValue().tools()).extracting(ToolDefinition::name)
+                .containsExactly("tool_a", "tool_b");
+        assertThat(stepNames()).doesNotContain("tool-selection");
+    }
+
+    @Test
+    void disabledToolSelectionOffersAllWhitelistedTools() {
+        List<SelectableTool> tools = new ArrayList<>();
+        for (String name : List.of("tool_a", "tool_b", "tool_c", "tool_d")) {
+            tools.add(new SelectableTool(name, "desc", List.of(), false));
+        }
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(new ArrayList<>(tools));
+        ToolSelectionProperties disabled = new ToolSelectionProperties();
+        disabled.setEnabled(false);
+        disabled.setMaxTools(2);
+        runner = newSelectionRunner(toolRegistry, disabled, "tool_a", "tool_b", "tool_c", "tool_d");
+        when(chatPort.chat(any())).thenReturn(completion("直接回答", List.of()));
+
+        runner.run(new AgentRunner.RunRequest("conv-1", "随便问问"));
+
+        ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(chatPort).chat(captor.capture());
+        assertThat(captor.getValue().tools()).extracting(ToolDefinition::name)
+                .containsExactly("tool_a", "tool_b", "tool_c", "tool_d");
+        assertThat(stepNames()).doesNotContain("tool-selection");
+    }
+
+    @Test
+    void unlistedToolStillRejectedWhenSelectionIsEnabled() {
+        List<SelectableTool> tools = new ArrayList<>();
+        tools.add(new SelectableTool("forbidden_tool", "禁止工具", List.of("forbidden"), false));
+        for (String name : List.of("tool_a", "tool_b", "tool_c", "tool_d", "tool_e", "tool_f")) {
+            tools.add(new SelectableTool(name, "desc", List.of(), false));
+        }
+        tools.add(new SelectableTool("knowledge_search", "检索知识库", List.of(), true));
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(new ArrayList<>(tools));
+        runner = newSelectionRunner(toolRegistry, new ToolSelectionProperties(),
+                "tool_a", "tool_b", "tool_c", "tool_d", "tool_e", "tool_f", "knowledge_search");
+        when(chatPort.chat(any()))
+                .thenReturn(toolCallCompletion("c1", "forbidden_tool", "{}"))
+                .thenReturn(completion("抱歉", List.of()));
+
+        AgentRunner.RunResult result = runner.run(new AgentRunner.RunRequest("conv-1", "调用 forbidden_tool"));
+
+        assertThat(result.steps()).anySatisfy(step -> {
+            assertThat(step.name()).isEqualTo("forbidden_tool");
+            assertThat(step.status()).isEqualTo("failed");
+        });
+        assertThat(tools.get(0).callCount.get()).isZero();
+        ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(chatPort, times(2)).chat(captor.capture());
+        assertThat(captor.getAllValues().get(0).tools()).extracting(ToolDefinition::name)
+                .doesNotContain("forbidden_tool")
+                .hasSize(6);
+    }
+
+    private AgentRunner newSelectionRunner(AgentToolRegistry toolRegistry,
+                                            ToolSelectionProperties selectionProperties,
+                                            String... allowedTools) {
+        AgentProperties props = new AgentProperties(5, 8, Duration.ofSeconds(2), 1,
+                null, 0.2, 1024, "local");
+        var definition = new com.jobpilot.agent.definition.AgentDefinition(
+                "job_copilot", "测试助手", "测试定义", "测试 system prompt",
+                java.util.Set.of(allowedTools), false, null, null);
+        AgentRegistry agentRegistry = new AgentRegistry(List.of(definition), toolRegistry);
+        return new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder, props, agentRegistry,
+                new ContextAssembler(), new ContextProperties(6000, 24, true, 16, 8, 6, 5),
+                new OutputGuardrail(new GuardrailProperties(8000, 20, true, true, true)),
+                selectionProperties);
+    }
+
+    private static final class SelectableTool implements AgentTool {
+        private final String name;
+        private final String description;
+        private final List<String> keywords;
+        private final boolean alwaysInclude;
+        private final AtomicInteger callCount = new AtomicInteger();
+
+        private SelectableTool(String name, String description, List<String> keywords, boolean alwaysInclude) {
+            this.name = name;
+            this.description = description;
+            this.keywords = keywords;
+            this.alwaysInclude = alwaysInclude;
+        }
+
+        @Override
+        public String name() {
+            return name;
+        }
+
+        @Override
+        public String description() {
+            return description;
+        }
+
+        @Override
+        public List<String> keywords() {
+            return keywords;
+        }
+
+        @Override
+        public boolean alwaysInclude() {
+            return alwaysInclude;
+        }
+
+        @Override
+        public String inputSchema() {
+            return "{}";
+        }
+
+        @Override
+        public com.jobpilot.ai.ApprovalMode approvalMode() {
+            return com.jobpilot.ai.ApprovalMode.AUTO;
+        }
+
+        @Override
+        public ToolExecutionResult execute(ToolExecutionContext context, String argumentsJson) {
+            callCount.incrementAndGet();
+            return ToolExecutionResult.success(context.callId(), name, "ok", null);
+        }
     }
 
     private static final class RecordingSink implements AgentRunSink {

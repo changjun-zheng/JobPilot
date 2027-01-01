@@ -58,6 +58,17 @@ public class KnowledgeSearchTool implements AgentTool {
     }
 
     @Override
+    public List<String> keywords() {
+        return List.of("知识库", "简历", "项目经历", "经历", "材料", "检索",
+                "证据", "技术栈", "项目");
+    }
+
+    @Override
+    public boolean alwaysInclude() {
+        return true;
+    }
+
+    @Override
     public String inputSchema() {
         return INPUT_SCHEMA;
     }
