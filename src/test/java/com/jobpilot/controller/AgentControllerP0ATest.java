@@ -59,7 +59,7 @@ class AgentControllerP0ATest {
                 .andExpect(jsonPath("$.data[0].id").value("interviewer"))
                 .andExpect(jsonPath("$.data[1].id").value("job_copilot"))
                 .andExpect(jsonPath("$.data[2].id").value("memory_curator"))
-                .andExpect(jsonPath("$.data[1].tools.length()").value(11))
+                .andExpect(jsonPath("$.data[1].tools.length()").value(12))
                 .andExpect(jsonPath("$.data[0].systemPrompt").doesNotExist());
     }
 
