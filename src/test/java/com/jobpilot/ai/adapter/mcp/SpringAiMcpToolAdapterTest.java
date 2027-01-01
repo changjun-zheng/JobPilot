@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,6 +32,7 @@ class SpringAiMcpToolAdapterTest {
     private SpringAiMcpToolAdapter adapter;
     private final List<String> methods = new ArrayList<>();
     private final AtomicReference<String> lastCallBody = new AtomicReference<>();
+    private final AtomicLong nanoTime = new AtomicLong(1_000_000_000L);
 
     @BeforeEach
     void setUp() throws IOException {
@@ -45,7 +47,7 @@ class SpringAiMcpToolAdapterTest {
         docs.setName("docs");
         docs.setUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/mcp");
         properties.setServers(List.of(docs));
-        adapter = new SpringAiMcpToolAdapter(properties);
+        adapter = new SpringAiMcpToolAdapter(properties, nanoTime::get);
     }
 
     @AfterEach
@@ -101,6 +103,65 @@ class SpringAiMcpToolAdapterTest {
         assertThat(result.text()).isEqualTo("远端失败");
     }
 
+    @Test
+    void listToolsCachedWithinTtlAndRefreshedAfterExpiry() {
+        List<McpToolInfo> first = adapter.listTools("docs");
+        List<McpToolInfo> second = adapter.listTools("docs");
+
+        assertThat(second).isEqualTo(first);
+        assertThat(count("tools/list")).isEqualTo(1);
+
+        nanoTime.addAndGet(Duration.ofSeconds(10).toNanos());
+        adapter.listTools("docs");
+        assertThat(count("tools/list")).isEqualTo(1);
+
+        nanoTime.addAndGet(Duration.ofSeconds(21).toNanos());
+        List<McpToolInfo> refreshed = adapter.listTools("docs");
+        assertThat(refreshed).extracting(McpToolInfo::name).containsExactly("search", "delete");
+        assertThat(count("tools/list")).isEqualTo(2);
+    }
+
+    @Test
+    void callToolFailureInvalidatesClientAndCachedTools() {
+        adapter.listTools("docs");
+        assertThat(count("tools/list")).isEqualTo(1);
+
+        assertThatThrownBy(() -> adapter.callTool("docs", "boom", Map.of()))
+                .isInstanceOf(RuntimeException.class);
+
+        adapter.listTools("docs");
+        assertThat(count("tools/list")).isEqualTo(2);
+        assertThat(count("initialize")).isEqualTo(2);
+    }
+
+    @Test
+    void closeClearsCachedToolsAndClients() {
+        adapter.listTools("docs");
+        assertThat(count("tools/list")).isEqualTo(1);
+
+        adapter.close();
+        List<McpToolInfo> afterClose = adapter.listTools("docs");
+
+        assertThat(afterClose).extracting(McpToolInfo::name).containsExactly("search", "delete");
+        assertThat(count("tools/list")).isEqualTo(2);
+        assertThat(count("initialize")).isEqualTo(2);
+    }
+
+    @Test
+    void disablingAdapterRejectsListBeforeServingCachedTools() {
+        adapter.listTools("docs");
+        properties.setEnabled(false);
+
+        assertThatThrownBy(() -> adapter.listTools("docs"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("MCP 未启用");
+        assertThat(count("tools/list")).isEqualTo(1);
+    }
+
+    private long count(String method) {
+        return methods.stream().filter(method::equals).count();
+    }
+
     private void handle(HttpExchange exchange) throws IOException {
         String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
         JsonNode request = body.isBlank() ? MAPPER.createObjectNode() : MAPPER.readTree(body);
@@ -132,6 +193,16 @@ class SpringAiMcpToolAdapterTest {
         } else if ("tools/call".equals(method)) {
             lastCallBody.set(body);
             String tool = request.path("params").path("name").asText("");
+            if ("boom".equals(tool)) {
+                byte[] errorPayload = ("{\"jsonrpc\":\"2.0\",\"id\":" + id
+                        + ",\"error\":{\"code\":-32000,\"message\":\"boom\"}}")
+                        .getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, errorPayload.length);
+                exchange.getResponseBody().write(errorPayload);
+                exchange.close();
+                return;
+            }
             if ("fail".equals(tool)) {
                 result = "{\"content\":[{\"type\":\"text\",\"text\":\"远端失败\"}],\"isError\":true}";
             } else {

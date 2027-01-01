@@ -17,7 +17,21 @@ class McpClientPropertiesTest {
 
         assertThat(props.isEnabled()).isFalse();
         assertThat(props.getRequestTimeout()).isEqualTo(Duration.ofSeconds(10));
+        assertThat(props.getToolCacheTtl()).isEqualTo(Duration.ofSeconds(30));
         assertThat(props.effectiveServers()).isEmpty();
+    }
+
+    @Test
+    void toolCacheTtlDefaultsAndFallsBackOnInvalidValues() {
+        McpClientProperties props = new McpClientProperties();
+        props.setToolCacheTtl(Duration.ZERO);
+        assertThat(props.getToolCacheTtl()).isEqualTo(Duration.ofSeconds(30));
+        props.setToolCacheTtl(Duration.ofSeconds(-1));
+        assertThat(props.getToolCacheTtl()).isEqualTo(Duration.ofSeconds(30));
+        props.setToolCacheTtl(null);
+        assertThat(props.getToolCacheTtl()).isEqualTo(Duration.ofSeconds(30));
+        props.setToolCacheTtl(Duration.ofSeconds(5));
+        assertThat(props.getToolCacheTtl()).isEqualTo(Duration.ofSeconds(5));
     }
 
     @Test

@@ -198,6 +198,7 @@ jobpilot:
   mcp:
     enabled: false
     request-timeout: 10s
+    tool-cache-ttl: 30s
     servers: []
   admin:
     # 管理端（第二认证轴）：username 留空 = 管理面禁用（所有 /api/v1/admin/** 一律 401），应用照常启动。

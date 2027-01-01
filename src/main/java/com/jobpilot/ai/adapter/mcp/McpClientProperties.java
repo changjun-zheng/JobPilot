@@ -19,9 +19,11 @@ import java.util.Map;
 public class McpClientProperties {
 
     public static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(10);
+    public static final Duration DEFAULT_TOOL_CACHE_TTL = Duration.ofSeconds(30);
 
     private boolean enabled = false;
     private Duration requestTimeout = DEFAULT_REQUEST_TIMEOUT;
+    private Duration toolCacheTtl = DEFAULT_TOOL_CACHE_TTL;
     private List<Server> servers = new ArrayList<>();
 
     public boolean isEnabled() {
@@ -40,6 +42,16 @@ public class McpClientProperties {
     public void setRequestTimeout(Duration requestTimeout) {
         this.requestTimeout = requestTimeout == null || requestTimeout.isZero() || requestTimeout.isNegative()
                 ? DEFAULT_REQUEST_TIMEOUT : requestTimeout;
+    }
+
+    public Duration getToolCacheTtl() {
+        return toolCacheTtl == null || toolCacheTtl.isZero() || toolCacheTtl.isNegative()
+                ? DEFAULT_TOOL_CACHE_TTL : toolCacheTtl;
+    }
+
+    public void setToolCacheTtl(Duration toolCacheTtl) {
+        this.toolCacheTtl = toolCacheTtl == null || toolCacheTtl.isZero() || toolCacheTtl.isNegative()
+                ? DEFAULT_TOOL_CACHE_TTL : toolCacheTtl;
     }
 
     public List<Server> getServers() {

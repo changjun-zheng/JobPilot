@@ -11,6 +11,7 @@ import io.modelcontextprotocol.spec.McpSchema;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -18,12 +19,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongSupplier;
 
 /**
  * MCP 只读工具端口适配器（P1 11.6）：Spring AI MCP / MCP SDK 类型只允许出现在本包。
  * <p>
  * 每个有效配置服务在首次使用时懒创建 {@link McpSyncClient}（Streamable HTTP）并完成
- * {@code initialize()}；调用失败时丢弃该客户端，下次请求重新初始化，避免卡死在失效会话上。
+ * {@code initialize()}；调用失败时丢弃该客户端与工具发现缓存，下次请求重新初始化，避免卡死在失效会话上。
+ * {@code listTools} 结果在 {@code jobpilot.mcp.tool-cache-ttl}（默认 30s）内按服务复用。
  * 关闭总开关时不读取配置也不建立连接。
  */
 @Component
@@ -34,10 +37,18 @@ public class SpringAiMcpToolAdapter implements McpToolPort {
 
     private final McpClientProperties properties;
     private final Map<String, McpSyncClient> clients = new ConcurrentHashMap<>();
+    private final Map<String, CachedTools> toolCache = new ConcurrentHashMap<>();
     private final Object initLock = new Object();
+    private final LongSupplier nanoClock;
 
+    @Autowired
     public SpringAiMcpToolAdapter(McpClientProperties properties) {
+        this(properties, System::nanoTime);
+    }
+
+    SpringAiMcpToolAdapter(McpClientProperties properties, LongSupplier nanoClock) {
         this.properties = properties == null ? new McpClientProperties() : properties;
+        this.nanoClock = nanoClock == null ? System::nanoTime : nanoClock;
     }
 
     @Override
@@ -55,7 +66,13 @@ public class SpringAiMcpToolAdapter implements McpToolPort {
 
     @Override
     public List<McpToolInfo> listTools(String server) {
+        // clientFor 先校验启用状态与服务名：禁用/未知服务不会命中旧缓存
         McpSyncClient client = clientFor(server);
+        long now = nanoClock.getAsLong();
+        CachedTools cached = toolCache.get(server);
+        if (cached != null && now < cached.expiresAtNanos()) {
+            return cached.tools();
+        }
         try {
             McpSchema.ListToolsResult result = client.listTools();
             List<McpSchema.Tool> tools = result == null || result.tools() == null
@@ -69,7 +86,9 @@ public class SpringAiMcpToolAdapter implements McpToolPort {
                         && Boolean.TRUE.equals(tool.annotations().readOnlyHint());
                 infos.add(new McpToolInfo(tool.name(), tool.description(), readOnly));
             }
-            return List.copyOf(infos);
+            List<McpToolInfo> immutable = List.copyOf(infos);
+            toolCache.put(server, new CachedTools(immutable, expiresAt(now)));
+            return immutable;
         } catch (RuntimeException e) {
             invalidate(server);
             throw e;
@@ -96,6 +115,7 @@ public class SpringAiMcpToolAdapter implements McpToolPort {
     public void close() {
         clients.values().forEach(this::closeQuietly);
         clients.clear();
+        toolCache.clear();
     }
 
     private McpSyncClient clientFor(String server) {
@@ -147,10 +167,25 @@ public class SpringAiMcpToolAdapter implements McpToolPort {
     }
 
     private void invalidate(String server) {
+        toolCache.remove(server);
         McpSyncClient broken = clients.remove(server);
         if (broken != null) {
             closeQuietly(broken);
         }
+    }
+
+    private long expiresAt(long nowNanos) {
+        long ttlNanos;
+        try {
+            ttlNanos = properties.getToolCacheTtl().toNanos();
+        } catch (ArithmeticException e) {
+            ttlNanos = Long.MAX_VALUE;
+        }
+        long expires = nowNanos + ttlNanos;
+        return expires < nowNanos ? Long.MAX_VALUE : expires;
+    }
+
+    private record CachedTools(List<McpToolInfo> tools, long expiresAtNanos) {
     }
 
     private String extractText(McpSchema.CallToolResult result) {
