@@ -1,5 +1,10 @@
 package com.jobpilot.agent;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jobpilot.agent.context.AssembledContext;
 import com.jobpilot.agent.context.ContextAssembler;
 import com.jobpilot.agent.context.ContextInputs;
@@ -24,7 +29,9 @@ import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -71,6 +78,7 @@ import com.jobpilot.usage.UsageScenario;
 public class AgentRunner {
 
     private static final Logger log = LoggerFactory.getLogger(AgentRunner.class);
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final ChatPort chatPort;
     private final AgentToolRegistry toolRegistry;
@@ -82,6 +90,7 @@ public class AgentRunner {
     private final ContextProperties contextProperties;
     private final OutputGuardrail outputGuardrail;
     private final ToolSelector toolSelector;
+    private final StagnationProperties stagnationProperties;
     private final ExecutorService llmExecutor;
 
     @Autowired
@@ -94,7 +103,8 @@ public class AgentRunner {
                        ContextAssembler contextAssembler,
                        ContextProperties contextProperties,
                        OutputGuardrail outputGuardrail,
-                       ToolSelector toolSelector) {
+                       ToolSelector toolSelector,
+                       StagnationProperties stagnationProperties) {
         this.chatPort = chatPort;
         this.toolRegistry = toolRegistry;
         this.traceRecorder = traceRecorder;
@@ -105,6 +115,7 @@ public class AgentRunner {
         this.contextProperties = contextProperties;
         this.outputGuardrail = outputGuardrail;
         this.toolSelector = toolSelector;
+        this.stagnationProperties = stagnationProperties;
         this.llmExecutor = Executors.newCachedThreadPool(
                 new CustomizableThreadFactory("agent-llm-"));
     }
@@ -121,7 +132,8 @@ public class AgentRunner {
                        OutputGuardrail outputGuardrail) {
         this(chatPort, toolRegistry, traceRecorder, usageRecorder, props, agentRegistry,
                 contextAssembler, contextProperties, outputGuardrail,
-                new ToolSelector(toolRegistry, new ToolSelectionProperties()));
+                new ToolSelector(toolRegistry, new ToolSelectionProperties()),
+                new StagnationProperties());
     }
 
     /** 测试/定制装配入口：直接指定动态工具裁剪配置。 */
@@ -136,8 +148,25 @@ public class AgentRunner {
                 OutputGuardrail outputGuardrail,
                 ToolSelectionProperties selectionProperties) {
         this(chatPort, toolRegistry, traceRecorder, usageRecorder, props, agentRegistry,
+                contextAssembler, contextProperties, outputGuardrail, selectionProperties,
+                new StagnationProperties());
+    }
+
+    /** 测试/定制装配入口：同时指定工具裁剪与停滞检测配置。 */
+    AgentRunner(ChatPort chatPort,
+                AgentToolRegistry toolRegistry,
+                AgentTraceRecorder traceRecorder,
+                UsageRecorder usageRecorder,
+                AgentProperties props,
+                AgentRegistry agentRegistry,
+                ContextAssembler contextAssembler,
+                ContextProperties contextProperties,
+                OutputGuardrail outputGuardrail,
+                ToolSelectionProperties selectionProperties,
+                StagnationProperties stagnationProperties) {
+        this(chatPort, toolRegistry, traceRecorder, usageRecorder, props, agentRegistry,
                 contextAssembler, contextProperties, outputGuardrail,
-                new ToolSelector(toolRegistry, selectionProperties));
+                new ToolSelector(toolRegistry, selectionProperties), stagnationProperties);
     }
 
     /** 兼容构造器：使用默保护栏配置 */
@@ -283,6 +312,7 @@ public class AgentRunner {
         List<String> draftIds = new ArrayList<>();
         int iterations = 0;
         int toolCalls = 0;
+        Map<String, Integer> executedToolSignatures = new HashMap<>();
         String lastModel = props.model();
         long startedAt = System.currentTimeMillis();
 
@@ -380,10 +410,23 @@ public class AgentRunner {
                             "BUDGET_EXHAUSTED", iterations, toolCalls, lastModel, List.of(),
                             citationRegistry, events);
                 }
+                // P1 停滞检测：同一 run 内同签名已执行达上限 → 本次不执行，直接以 STAGNATED 收尾
+                String signature = toolSignature(call);
+                int alreadyExecuted = executedToolSignatures.getOrDefault(signature, 0);
+                if (stagnationProperties.isEnabled()
+                        && alreadyExecuted >= stagnationProperties.getMaxRepeats()) {
+                    traceRecorder.step(traceId, userId, iterations, "system", "stagnation", "stopped",
+                            0, "tool=" + call.name() + ";repeats=" + alreadyExecuted, null, null);
+                    return finish(traceId, userId, conversationId, agentId, startedAt, steps, draftIds,
+                            FinishReason.STAGNATED,
+                            "检测到重复调用同一工具且无新进展，已中止本轮。", "STAGNATED",
+                            iterations, toolCalls, lastModel, List.of(), citationRegistry, events);
+                }
                 toolCalls++;
                 long toolStart = System.currentTimeMillis();
                 ToolExecutionResult result = executeTool(call, userId, conversationId, traceId, def);
                 long toolCost = System.currentTimeMillis() - toolStart;
+                executedToolSignatures.merge(signature, 1, Integer::sum);
 
                 Step toolStep = new Step(iterations, "tool", call.name(), toolCost,
                         result.status().name().toLowerCase(), summarize(result.modelText()));
@@ -416,6 +459,48 @@ public class AgentRunner {
                         citationRegistry, events);
             }
         }
+    }
+
+    /**
+     * 工具调用签名：工具名 + 规范化 JSON 参数（对象字段排序、数组递归、去空白）。
+     * <p>解析失败或空参数回落 trim 原串；检测是旁路，绝不因为参数 JSON 非法而抛异常。</p>
+     */
+    private String toolSignature(ToolCall call) {
+        String name = call.name() == null ? "" : call.name();
+        String raw = call.arguments() == null ? "" : call.arguments().trim();
+        if (raw.isEmpty()) {
+            return name + "|";
+        }
+        try {
+            JsonNode node = JSON.readTree(raw);
+            if (node == null || node.isMissingNode()) {
+                return name + "|" + raw;
+            }
+            return name + "|" + canonicalize(node).toString();
+        } catch (Exception ignored) {
+            return name + "|" + raw;
+        }
+    }
+
+    private JsonNode canonicalize(JsonNode node) {
+        if (node.isObject()) {
+            List<String> names = new ArrayList<>();
+            node.fieldNames().forEachRemaining(names::add);
+            names.sort(String::compareTo);
+            ObjectNode sorted = JsonNodeFactory.instance.objectNode();
+            for (String name : names) {
+                sorted.set(name, canonicalize(node.get(name)));
+            }
+            return sorted;
+        }
+        if (node.isArray()) {
+            ArrayNode array = JsonNodeFactory.instance.arrayNode();
+            for (JsonNode child : node) {
+                array.add(canonicalize(child));
+            }
+            return array;
+        }
+        return node;
     }
 
     /**

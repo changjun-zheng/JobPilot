@@ -105,6 +105,10 @@ jobpilot:
       selection:
         enabled: true
         max-tools: 6
+    # P1 停滞检测：同一 run 内同签名（工具名 + 规范化 JSON 参数）最多执行次数
+    stagnation:
+      enabled: true
+      max-repeats: 2
     # I-6 P0-d 输入/输出护栏
     guard:
       max-message-chars: 8000

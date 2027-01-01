@@ -136,7 +136,9 @@ class AgentRunnerTest {
         runner = new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder,
                 new AgentProperties(3, 100, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"),
                 registryAllowing(toolRegistry, "loop"));
-        when(chatPort.chat(any())).thenReturn(toolCallCompletion("c", "loop", "{}"));
+        java.util.concurrent.atomic.AtomicInteger callSeq = new java.util.concurrent.atomic.AtomicInteger();
+        when(chatPort.chat(any())).thenAnswer(inv ->
+                toolCallCompletion("c", "loop", "{\"i\":" + callSeq.incrementAndGet() + "}"));
 
         AgentRunner.RunResult result = runner.run(new AgentRunner.RunRequest("conv-1", "循环"));
 
@@ -377,7 +379,9 @@ class AgentRunnerTest {
         runner = new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder, props,
                 registryAllowing(toolRegistry, "loop"), new com.jobpilot.agent.context.ContextAssembler(),
                 new com.jobpilot.agent.context.ContextProperties(300, 24, true, 16, 8, 6, 5));
-        when(chatPort.chat(any())).thenReturn(toolCallCompletion("c", "loop", "{}"));
+        java.util.concurrent.atomic.AtomicInteger compactionSeq = new java.util.concurrent.atomic.AtomicInteger();
+        when(chatPort.chat(any())).thenAnswer(inv ->
+                toolCallCompletion("c", "loop", "{\"i\":" + compactionSeq.incrementAndGet() + "}"));
 
         runner.run(new AgentRunner.RunRequest("conv-1", "循环"));
 
@@ -767,8 +771,94 @@ class AgentRunnerTest {
                 .hasSize(6);
     }
 
+    // ── P1 重复工具调用停滞检测 ────────────────────────────────
+
+    @Test
+    void stagnationStopsAfterMaxRepeatsAndDoesNotExecuteBlockedCall() {
+        RecordingTool tool = new RecordingTool("loop", "ok");
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(tool));
+        runner = newSelectionRunner(toolRegistry, new ToolSelectionProperties(),
+                new StagnationProperties(), "loop");
+        when(chatPort.chat(any())).thenReturn(toolCallCompletion("c", "loop", "{\"secret\":\"参数原文\"}"));
+
+        AgentRunner.RunResult result = runner.run(
+                new AgentRunner.RunRequest("conv-1", "用户输入秘密"));
+
+        assertThat(result.finishReason()).isEqualTo(FinishReason.STAGNATED);
+        assertThat(result.answer()).contains("检测到重复调用同一工具且无新进展");
+        assertThat(tool.callCount.get()).isEqualTo(2);
+        assertThat(result.steps().stream().filter(step -> "tool".equals(step.kind())).count()).isEqualTo(2);
+        assertThat(stepNames()).contains("stagnation");
+        String stagnationSummary = org.mockito.Mockito.mockingDetails(traceRecorder).getInvocations().stream()
+                .filter(inv -> inv.getMethod().getName().equals("step"))
+                .filter(inv -> "stagnation".equals(inv.getArgument(4)))
+                .map(inv -> java.util.Objects.toString(inv.getArgument(7), ""))
+                .findFirst().orElse("");
+        assertThat(stagnationSummary).contains("tool=loop").contains("repeats=2")
+                .doesNotContain("参数原文").doesNotContain("用户输入秘密");
+    }
+
+    @Test
+    void canonicalArgumentsWithDifferentKeyOrderShareSignature() {
+        RecordingTool tool = new RecordingTool("loop", "ok");
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(tool));
+        runner = newSelectionRunner(toolRegistry, new ToolSelectionProperties(),
+                new StagnationProperties(), "loop");
+        when(chatPort.chat(any()))
+                .thenReturn(toolCallCompletion("c1", "loop", "{\"a\":1,\"b\":2}"))
+                .thenReturn(toolCallCompletion("c2", "loop", "{\"b\": 2, \"a\": 1}"))
+                .thenReturn(toolCallCompletion("c3", "loop", "{\"a\":1,\"b\":2}"));
+
+        AgentRunner.RunResult result = runner.run(new AgentRunner.RunRequest("conv-1", "循环"));
+
+        assertThat(result.finishReason()).isEqualTo(FinishReason.STAGNATED);
+        assertThat(tool.callCount.get()).isEqualTo(2);
+    }
+
+    @Test
+    void differentArgumentsAreNotTreatedAsStagnation() {
+        RecordingTool tool = new RecordingTool("loop", "ok");
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(tool));
+        runner = newSelectionRunner(toolRegistry, new ToolSelectionProperties(),
+                new StagnationProperties(), "loop");
+        when(chatPort.chat(any()))
+                .thenReturn(toolCallCompletion("c1", "loop", "{\"q\":\"a\"}"))
+                .thenReturn(toolCallCompletion("c2", "loop", "{\"q\":\"b\"}"))
+                .thenReturn(completion("完成", List.of()));
+
+        AgentRunner.RunResult result = runner.run(new AgentRunner.RunRequest("conv-1", "两个不同参数"));
+
+        assertThat(result.finishReason()).isEqualTo(FinishReason.STOP);
+        assertThat(tool.callCount.get()).isEqualTo(2);
+        assertThat(stepNames()).doesNotContain("stagnation");
+    }
+
+    @Test
+    void disabledStagnationFallsBackToBudgetExhausted() {
+        RecordingTool tool = new RecordingTool("loop", "ok");
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(tool));
+        StagnationProperties disabled = new StagnationProperties();
+        disabled.setEnabled(false);
+        disabled.setMaxRepeats(2);
+        runner = newSelectionRunner(toolRegistry, new ToolSelectionProperties(), disabled, "loop");
+        when(chatPort.chat(any())).thenReturn(toolCallCompletion("c", "loop", "{}"));
+
+        AgentRunner.RunResult result = runner.run(new AgentRunner.RunRequest("conv-1", "循环"));
+
+        assertThat(result.finishReason()).isEqualTo(FinishReason.BUDGET_EXHAUSTED);
+        assertThat(tool.callCount.get()).isEqualTo(5);
+        assertThat(stepNames()).doesNotContain("stagnation");
+    }
+
     private AgentRunner newSelectionRunner(AgentToolRegistry toolRegistry,
                                             ToolSelectionProperties selectionProperties,
+                                            String... allowedTools) {
+        return newSelectionRunner(toolRegistry, selectionProperties, new StagnationProperties(), allowedTools);
+    }
+
+    private AgentRunner newSelectionRunner(AgentToolRegistry toolRegistry,
+                                            ToolSelectionProperties selectionProperties,
+                                            StagnationProperties stagnationProperties,
                                             String... allowedTools) {
         AgentProperties props = new AgentProperties(5, 8, Duration.ofSeconds(2), 1,
                 null, 0.2, 1024, "local");
@@ -779,7 +869,7 @@ class AgentRunnerTest {
         return new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder, props, agentRegistry,
                 new ContextAssembler(), new ContextProperties(6000, 24, true, 16, 8, 6, 5),
                 new OutputGuardrail(new GuardrailProperties(8000, 20, true, true, true)),
-                selectionProperties);
+                selectionProperties, stagnationProperties);
     }
 
     private static final class SelectableTool implements AgentTool {
