@@ -10,6 +10,8 @@ import com.jobpilot.agent.context.ConversationSummarizer;
 import com.jobpilot.agent.definition.AgentDefinition;
 import com.jobpilot.agent.definition.AgentRegistry;
 import com.jobpilot.agent.definition.AgentRouter;
+import com.jobpilot.agent.guard.GuardScene;
+import com.jobpilot.agent.guard.InputGuardrail;
 import com.jobpilot.conversation.ConversationService;
 import com.jobpilot.memory.MemoryRecallService;
 import com.jobpilot.domain.ConversationEntity;
@@ -66,6 +68,7 @@ public class AgentChatService {
     private final ConversationSummarizer conversationSummarizer;
     private final MemoryRecallService memoryRecallService;
     private final AgentRegistry agentRegistry;
+    private final InputGuardrail inputGuardrail;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public AgentChatService(AgentRunner agentRunner,
@@ -74,7 +77,8 @@ public class AgentChatService {
                             ContextProperties contextProperties,
                             ConversationSummarizer conversationSummarizer,
                             MemoryRecallService memoryRecallService,
-                            AgentRegistry agentRegistry) {
+                            AgentRegistry agentRegistry,
+                            InputGuardrail inputGuardrail) {
         this.agentRunner = agentRunner;
         this.conversationService = conversationService;
         this.agentRouter = agentRouter;
@@ -82,6 +86,7 @@ public class AgentChatService {
         this.conversationSummarizer = conversationSummarizer;
         this.memoryRecallService = memoryRecallService;
         this.agentRegistry = agentRegistry;
+        this.inputGuardrail = inputGuardrail;
     }
 
     /**
@@ -104,6 +109,8 @@ public class AgentChatService {
      */
     public AgentRunner.RunResult chat(String conversationId, String agentId, String message) {
         String userId = UserContext.require();
+        // 入口护栏必须先于建会话/写消息：被拦截的请求不能留下任何会话记录
+        inputGuardrail.check(userId, message, GuardScene.AGENT_CHAT);
 
         boolean firstTurn = conversationId == null || conversationId.isBlank();
         ConversationEntity conversation;

@@ -6,7 +6,11 @@ import com.jobpilot.agent.context.ContextInputs;
 import com.jobpilot.agent.context.ContextProperties;
 import com.jobpilot.agent.definition.AgentDefinition;
 import com.jobpilot.agent.definition.AgentRegistry;
+import com.jobpilot.agent.guard.CitationRegistry;
 import com.jobpilot.agent.guard.GuardrailEvent;
+import com.jobpilot.agent.guard.GuardrailProperties;
+import com.jobpilot.agent.guard.OutputGuardrail;
+import com.jobpilot.agent.guard.UntrustedContent;
 import com.jobpilot.common.RequestId;
 import com.jobpilot.config.AgentProperties;
 import com.jobpilot.security.UserContext;
@@ -70,6 +74,7 @@ public class AgentRunner {
     private final AgentRegistry agentRegistry;
     private final ContextAssembler contextAssembler;
     private final ContextProperties contextProperties;
+    private final OutputGuardrail outputGuardrail;
     private final ExecutorService llmExecutor;
 
     @Autowired
@@ -80,7 +85,8 @@ public class AgentRunner {
                        AgentProperties props,
                        AgentRegistry agentRegistry,
                        ContextAssembler contextAssembler,
-                       ContextProperties contextProperties) {
+                       ContextProperties contextProperties,
+                       OutputGuardrail outputGuardrail) {
         this.chatPort = chatPort;
         this.toolRegistry = toolRegistry;
         this.traceRecorder = traceRecorder;
@@ -89,8 +95,23 @@ public class AgentRunner {
         this.agentRegistry = agentRegistry;
         this.contextAssembler = contextAssembler;
         this.contextProperties = contextProperties;
+        this.outputGuardrail = outputGuardrail;
         this.llmExecutor = Executors.newCachedThreadPool(
                 new CustomizableThreadFactory("agent-llm-"));
+    }
+
+    /** 兼容构造器：使用默保护栏配置 */
+    public AgentRunner(ChatPort chatPort,
+                       AgentToolRegistry toolRegistry,
+                       AgentTraceRecorder traceRecorder,
+                       UsageRecorder usageRecorder,
+                       AgentProperties props,
+                       AgentRegistry agentRegistry,
+                       ContextAssembler contextAssembler,
+                       ContextProperties contextProperties) {
+        this(chatPort, toolRegistry, traceRecorder, usageRecorder, props, agentRegistry,
+                contextAssembler, contextProperties,
+                new OutputGuardrail(new GuardrailProperties(8000, 20, true, true, true)));
     }
 
     /** 旧构造器（测试/兼容）：使用真实装配器与默认 ContextProperties */
@@ -215,6 +236,7 @@ public class AgentRunner {
 
         traceRecorder.start(traceId, userId, conversationId,
                 org.slf4j.MDC.get(RequestId.MDC_KEY));
+        CitationRegistry citationRegistry = new CitationRegistry();
         if (assembled.compacted()) {
             traceRecorder.step(traceId, userId, 0, "system", "context-compaction", "ok",
                     0, compactionSummary(assembled), null, null);
@@ -225,7 +247,7 @@ public class AgentRunner {
                 return finish(traceId, userId, conversationId, agentId, startedAt, steps, draftIds,
                         FinishReason.BUDGET_EXHAUSTED,
                         "已达到最大迭代次数 " + maxIterations + "，未能得出结论。", "BUDGET_EXHAUSTED",
-                        iterations, toolCalls, lastModel);
+                        iterations, toolCalls, lastModel, List.of(), citationRegistry);
             }
             iterations++;
             // 运行中历史增长后的二次裁剪：保留开头全部 System 与最后一条 User
@@ -249,7 +271,7 @@ public class AgentRunner {
                 usageRecorder.recordLlmCall(userId, UsageScenario.AGENT, props.model(), null, false, traceId);
                 return finish(traceId, userId, conversationId, agentId, startedAt, steps, draftIds,
                         FinishReason.ERROR, "模型调用失败，请稍后重试。", "ERROR",
-                        iterations, toolCalls, lastModel);
+                        iterations, toolCalls, lastModel, List.of(), citationRegistry);
             }
 
             long modelCost = System.currentTimeMillis() - callStart;
@@ -266,9 +288,16 @@ public class AgentRunner {
             // 终止条件一：模型不再请求工具 → 这是最终答案
             if (!completion.hasToolCalls()) {
                 history.add(new AgentMessage.Assistant(completion.content(), List.of()));
+                OutputGuardrail.Result sanitized = outputGuardrail.sanitize(completion.content(), citationRegistry);
+                String guardStatus = sanitized.events().isEmpty() ? "ok" : "sanitized";
+                String guardDetail = sanitized.events().isEmpty() ? null
+                        : sanitized.events().stream().map(GuardrailEvent::rule).distinct()
+                                .reduce((a, b) -> a + "," + b).orElse(null);
+                traceRecorder.step(traceId, userId, iterations, "system", "output-guardrail",
+                        guardStatus, 0, guardDetail, null, null);
                 return finish(traceId, userId, conversationId, agentId, startedAt, steps, draftIds,
-                        FinishReason.STOP, completion.content(), "OK",
-                        iterations, toolCalls, lastModel);
+                        FinishReason.STOP, sanitized.text(), "OK",
+                        iterations, toolCalls, lastModel, sanitized.events(), citationRegistry);
             }
 
             history.add(new AgentMessage.Assistant(completion.content(), completion.toolCalls()));
@@ -280,7 +309,7 @@ public class AgentRunner {
                     return finish(traceId, userId, conversationId, agentId, startedAt, steps, draftIds,
                             FinishReason.BUDGET_EXHAUSTED,
                             "已达到工具调用上限 " + maxToolCalls + "，中止本轮。",
-                            "BUDGET_EXHAUSTED", iterations, toolCalls, lastModel);
+                            "BUDGET_EXHAUSTED", iterations, toolCalls, lastModel, List.of(), citationRegistry);
                 }
                 toolCalls++;
                 long toolStart = System.currentTimeMillis();
@@ -293,8 +322,11 @@ public class AgentRunner {
                         result.status().name().toLowerCase(), toolCost,
                         summarize(result.modelText()), call.arguments(), result.errorCode());
 
+                // 先登记引用并重排行首编号，再包裹为不可信外部内容，最后进入模型历史
+                String toolText = citationRegistry.attach(result);
+                String wrapped = UntrustedContent.wrap(call.name(), toolText);
                 history.add(new AgentMessage.ToolResult(
-                        call.id(), call.name(), result.status(), result.modelText()));
+                        call.id(), call.name(), result.status(), wrapped));
 
                 if (result.status() == ToolResultStatus.PENDING_APPROVAL) {
                     pendingApproval = true;
@@ -309,7 +341,7 @@ public class AgentRunner {
             if (pendingApproval) {
                 return finish(traceId, userId, conversationId, agentId, startedAt, steps, draftIds,
                         FinishReason.STOP, "已生成待审批草稿，请前往审批中心确认后再执行。",
-                        "PENDING_APPROVAL", iterations, toolCalls, lastModel);
+                        "PENDING_APPROVAL", iterations, toolCalls, lastModel, List.of(), citationRegistry);
             }
         }
     }
@@ -393,13 +425,15 @@ public class AgentRunner {
     private RunResult finish(String traceId, String userId, String conversationId, String agentId,
                              long startedAt, List<Step> steps, List<String> draftIds,
                              FinishReason reason, String answer, String status,
-                             int iterations, int toolCalls, String model) {
+                             int iterations, int toolCalls, String model,
+                             List<GuardrailEvent> guardrailEvents, CitationRegistry citationRegistry) {
         long cost = System.currentTimeMillis() - startedAt;
         traceRecorder.finish(traceId, userId, conversationId, cost, status, reason.name());
         usageRecorder.recordAgentRun(userId, model, iterations, toolCalls,
                 !"ERROR".equals(status), traceId);
         return new RunResult(traceId, conversationId, agentId, answer, reason,
-                List.copyOf(steps), List.copyOf(draftIds), List.of(), List.of());
+                List.copyOf(steps), List.copyOf(draftIds), guardrailEvents,
+                citationRegistry == null ? List.of() : citationRegistry.citations());
     }
 
     private String extractDraftId(Object data) {

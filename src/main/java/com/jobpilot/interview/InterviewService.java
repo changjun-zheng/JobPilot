@@ -3,6 +3,9 @@ package com.jobpilot.interview;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jobpilot.agent.ApprovalDraftService;
+import com.jobpilot.agent.guard.GuardScene;
+import com.jobpilot.agent.guard.InputGuardrail;
+import com.jobpilot.agent.guard.UntrustedContent;
 import com.jobpilot.ai.AgentMessage;
 import com.jobpilot.ai.ChatCompletion;
 import com.jobpilot.ai.ChatPort;
@@ -75,10 +78,12 @@ public class InterviewService {
     private final MemoryService memoryService;
     private final ApprovalDraftService draftService;
     private final MemoryRecallService memoryRecallService;
+    private final InputGuardrail inputGuardrail;
 
     public InterviewService(InterviewStore store, InterviewProperties props, PlatformCatalogService catalogService,
                             ChatPort chatPort, KnowledgeRetrievalService retrievalService, MemoryService memoryService,
-                            ApprovalDraftService draftService, MemoryRecallService memoryRecallService) {
+                            ApprovalDraftService draftService, MemoryRecallService memoryRecallService,
+                            InputGuardrail inputGuardrail) {
         this.store = store;
         this.props = props;
         this.catalogService = catalogService;
@@ -87,6 +92,7 @@ public class InterviewService {
         this.memoryService = memoryService;
         this.draftService = draftService;
         this.memoryRecallService = memoryRecallService;
+        this.inputGuardrail = inputGuardrail;
     }
 
     // ── 对外结果 ────────────────────────────────────────────────
@@ -203,6 +209,7 @@ public class InterviewService {
 
     public TurnResult answer(String sessionId, String answerText) {
         String userId = UserContext.require();
+        inputGuardrail.check(userId, answerText, GuardScene.INTERVIEW);
         String answer = requireText(answerText, "回答");
         InterviewSessionEntity session = store.require(sessionId);
         requireInProgress(session);
@@ -315,9 +322,12 @@ public class InterviewService {
         List<String> companyIds = store.companyIds(session.getId());
         Evidence evidence = retrieveEvidence(userId, session.getCompany(), session.getPosition(), companyIds);
         List<AgentMessage> messages = new ArrayList<>();
+        String evidenceBlock = evidence.hasMaterials()
+                ? UntrustedContent.wrap("interview_evidence", evidence.block())
+                : evidence.block();
         String systemPrompt = InterviewPrompts.interviewerSystem(
                 session.getCompany(), session.getPosition(), phase, difficulty,
-                tierCfg.followupStyle(), tierCfg.pressure(), evidence.block());
+                tierCfg.followupStyle(), tierCfg.pressure(), evidenceBlock);
         String weaknessBlock = weaknessBlock(session);
         if (!weaknessBlock.isEmpty()) {
             systemPrompt = systemPrompt + "\n\n" + weaknessBlock;

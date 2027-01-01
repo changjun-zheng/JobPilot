@@ -22,6 +22,10 @@ public enum ErrorCode {
     ACCOUNT_DISABLED,
     /** 注册未勾选隐私政策同意 */
     PRIVACY_CONSENT_REQUIRED,
+    /** 用户请求过于频繁（输入护栏限流，固定 429） */
+    RATE_LIMITED,
+    /** 输入被护栏拦截（超长或疑似提示词注入，固定 400） */
+    INPUT_BLOCKED,
     /** 未认证 / 令牌无效或已注销；由 {@code UnauthorizedException} 专用，固定映射 401 */
     UNAUTHENTICATED
 }

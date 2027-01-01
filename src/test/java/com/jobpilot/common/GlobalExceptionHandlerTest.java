@@ -43,4 +43,17 @@ class GlobalExceptionHandlerTest {
         assertThat(taken.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(taken.getBody().error().code()).isEqualTo("EMAIL_TAKEN");
     }
+
+    @Test
+    void guardrailErrorCodesMapTo429And400() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+
+        var limited = handler.handleApiException(new ApiException(ErrorCode.RATE_LIMITED, "请求过于频繁"), request);
+        var blocked = handler.handleApiException(new ApiException(ErrorCode.INPUT_BLOCKED, "输入被拦截"), request);
+
+        assertThat(limited.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(limited.getBody().error().code()).isEqualTo("RATE_LIMITED");
+        assertThat(blocked.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(blocked.getBody().error().code()).isEqualTo("INPUT_BLOCKED");
+    }
 }

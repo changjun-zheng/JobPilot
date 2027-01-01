@@ -42,6 +42,8 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleApiException(ApiException e, HttpServletRequest request) {
         HttpStatus status = switch (e.code()) {
             case NOT_FOUND -> HttpStatus.NOT_FOUND;
+            case RATE_LIMITED -> HttpStatus.TOO_MANY_REQUESTS;
+            case INPUT_BLOCKED -> HttpStatus.BAD_REQUEST;
             // UNAUTHENTICATED 走不到这里（被上方的 UnauthorizedException 处理器拦截），穷尽性要求列出
             case BAD_REQUEST, EMAIL_TAKEN, BAD_CREDENTIALS, ACCOUNT_DISABLED,
                  PRIVACY_CONSENT_REQUIRED, UNAUTHENTICATED -> HttpStatus.BAD_REQUEST;
@@ -49,6 +51,9 @@ public class GlobalExceptionHandler {
         if (status == HttpStatus.NOT_FOUND) {
             log.warn("SECURITY 404 method={} uri={} user={}",
                     request.getMethod(), request.getRequestURI(), UserContext.get());
+        } else if (e.code() == ErrorCode.RATE_LIMITED || e.code() == ErrorCode.INPUT_BLOCKED) {
+            log.warn("SECURITY {} method={} uri={} user={} code={}", status.value(),
+                    request.getMethod(), request.getRequestURI(), UserContext.get(), e.code().name());
         }
         return ResponseEntity.status(status).body(ApiResponse.fail(e.code().name(), e.getMessage()));
     }

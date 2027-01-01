@@ -100,6 +100,13 @@ jobpilot:
       summarize-keep-recent: 8
       max-related-memories: 6
       max-profile-memories: 5
+    # I-6 P0-d 输入/输出护栏
+    guard:
+      max-message-chars: 8000
+      rate-limit-per-minute: 20
+      block-injection: true
+      verify-citations: true
+      redact-secrets: true
   interview:
     # 面试模拟官（BRD US-3）：阶段弧线为 基础 → 项目深挖 → 压力，故 questions-per-round 必须正好 3 个
     questions-per-round: [3, 2, 2]

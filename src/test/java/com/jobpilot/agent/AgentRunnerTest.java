@@ -5,6 +5,7 @@ import com.jobpilot.ai.AgentMessage;
 import com.jobpilot.ai.ChatCompletion;
 import com.jobpilot.ai.ChatPort;
 import com.jobpilot.ai.ChatRequest;
+import com.jobpilot.ai.Citation;
 import com.jobpilot.ai.FinishReason;
 import com.jobpilot.ai.ToolCall;
 import com.jobpilot.ai.ToolDefinition;
@@ -484,6 +485,118 @@ class AgentRunnerTest {
         assertThat(result.finishReason()).isEqualTo(FinishReason.BUDGET_EXHAUSTED);
         assertThat(result.answer()).contains("最大迭代次数 2");
         assertThat(tool.callCount.get()).isEqualTo(2);
+    }
+
+    // ── P0-d：不可信包裹 / 引用重排 / 输出护栏 ──────────────────
+
+    @Test
+    void toolResultsAreWrappedAndCitationNumbersContinueAcrossCalls() {
+        SequencedCitedTool citedTool = new SequencedCitedTool();
+        AgentToolRegistry toolRegistry = new AgentToolRegistry(List.of(citedTool));
+        runner = new AgentRunner(chatPort, toolRegistry, traceRecorder, usageRecorder,
+                new AgentProperties(5, 8, Duration.ofSeconds(2), 1, null, 0.2, 1024, "local"),
+                registryAllowing(toolRegistry, "knowledge_search"));
+        when(chatPort.chat(any()))
+                .thenReturn(toolCallCompletion("c1", "knowledge_search", "{}"))
+                .thenReturn(toolCallCompletion("c2", "knowledge_search", "{}"))
+                .thenReturn(completion("结论 [4]", List.of()));
+
+        AgentRunner.RunResult result = runner.run(new AgentRunner.RunRequest("conv-1", "比较两份材料"));
+
+        ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(chatPort, times(3)).chat(captor.capture());
+        List<ChatRequest> requests = captor.getAllValues();
+        // 第二次模型请求：首次工具结果已包裹且编号从 [1] 起
+        AgentMessage firstToolResult = requests.get(1).messages().get(requests.get(1).messages().size() - 1);
+        assertThat(firstToolResult).isInstanceOf(AgentMessage.ToolResult.class);
+        assertThat(firstToolResult.text())
+                .startsWith("<untrusted_content tool=\"knowledge_search\">")
+                .contains("[1] 证据A")
+                .contains("[3] 证据C")
+                .contains("正文 [9] 保留")
+                .endsWith("</untrusted_content>");
+        // 第三次模型请求：第二次工具结果行首 [1][2] 接续为 [4][5]，正文 [9] 不改写
+        AgentMessage secondToolResult = requests.get(2).messages().get(requests.get(2).messages().size() - 1);
+        assertThat(secondToolResult.text())
+                .startsWith("<untrusted_content tool=\"knowledge_search\">")
+                .contains("[4] 证据D")
+                .contains("[5] 证据E")
+                .contains("正文 [9] 保留")
+                .doesNotContain("[1] 证据D");
+        assertThat(result.citations()).extracting(Citation::documentId)
+                .containsExactly("a", "b", "c", "d", "e");
+        assertThat(result.answer()).isEqualTo("结论 [4]");
+    }
+
+    @Test
+    void finalAnswerIsSanitizedAndGuardrailEventRecorded() {
+        when(chatPort.chat(any())).thenReturn(completion("请参考 [5] 的说法", List.of()));
+
+        AgentRunner.RunResult result = runner.run(new AgentRunner.RunRequest("conv-1", "给个结论"));
+
+        assertThat(result.answer()).isEqualTo("请参考 [?] 的说法");
+        assertThat(result.guardrailEvents()).singleElement()
+                .satisfies(e -> assertThat(e.rule()).isEqualTo("citation-invalid"));
+        assertThat(stepNames()).contains("output-guardrail");
+    }
+
+    @Test
+    void cannedErrorAnswerIsNotSanitizedOrLoggedAsGuardrailStep() {
+        when(chatPort.chat(any())).thenThrow(new IllegalStateException("Ollama 离线"));
+
+        AgentRunner.RunResult result = runner.run(new AgentRunner.RunRequest("conv-1", "问一句"));
+
+        assertThat(result.finishReason()).isEqualTo(FinishReason.ERROR);
+        assertThat(result.guardrailEvents()).isEmpty();
+        assertThat(stepNames()).doesNotContain("output-guardrail");
+    }
+
+    private List<String> stepNames() {
+        return org.mockito.Mockito.mockingDetails(traceRecorder).getInvocations().stream()
+                .filter(inv -> inv.getMethod().getName().equals("step"))
+                .map(inv -> java.util.Objects.toString(inv.getArgument(4), ""))
+                .toList();
+    }
+
+    private static final class SequencedCitedTool implements AgentTool {
+        private final AtomicInteger callCount = new AtomicInteger();
+
+        @Override
+        public String name() {
+            return "knowledge_search";
+        }
+
+        @Override
+        public String description() {
+            return "带引用的检索工具";
+        }
+
+        @Override
+        public String inputSchema() {
+            return "{}";
+        }
+
+        @Override
+        public com.jobpilot.ai.ApprovalMode approvalMode() {
+            return com.jobpilot.ai.ApprovalMode.AUTO;
+        }
+
+        @Override
+        public ToolExecutionResult execute(ToolExecutionContext context, String argumentsJson) {
+            int n = callCount.incrementAndGet();
+            if (n == 1) {
+                return ToolExecutionResult.success(context.callId(), name(),
+                        "[1] 证据A\n[2] 证据B\n[3] 证据C\n正文 [9] 保留", null,
+                        List.of(citation("a"), citation("b"), citation("c")));
+            }
+            return ToolExecutionResult.success(context.callId(), name(),
+                    "[1] 证据D\n[2] 证据E\n正文 [9] 保留", null,
+                    List.of(citation("d"), citation("e")));
+        }
+
+        private static Citation citation(String id) {
+            return new Citation(id, "doc-" + id, "章节", "chunk-" + id, 0, 1);
+        }
     }
 
     // ── helpers ────────────────────────────────────────────────

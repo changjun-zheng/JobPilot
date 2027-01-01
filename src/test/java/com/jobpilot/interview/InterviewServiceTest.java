@@ -2,14 +2,19 @@ package com.jobpilot.interview;
 
 import com.jobpilot.agent.ApprovalDraftService;
 import com.jobpilot.agent.context.MemoryItem;
+import com.jobpilot.agent.guard.GuardScene;
+import com.jobpilot.agent.guard.InputGuardrail;
 import com.jobpilot.ai.AgentMessage;
 import com.jobpilot.ai.ChatCompletion;
 import com.jobpilot.ai.ChatPort;
 import com.jobpilot.ai.ChatRequest;
+import com.jobpilot.ai.Citation;
 import com.jobpilot.ai.FinishReason;
 import com.jobpilot.ai.RetrievalQuery;
 import com.jobpilot.ai.RetrievalResult;
+import com.jobpilot.ai.RetrievedChunk;
 import com.jobpilot.common.ApiException;
+import com.jobpilot.common.ErrorCode;
 import com.jobpilot.config.InterviewProperties;
 import com.jobpilot.domain.InterviewSessionEntity;
 import com.jobpilot.domain.MemoryType;
@@ -33,6 +38,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -53,6 +59,7 @@ class InterviewServiceTest {
     private MemoryService memoryService;
     private ApprovalDraftService draftService;
     private MemoryRecallService memoryRecallService;
+    private InputGuardrail inputGuardrail;
     private InterviewService service;
 
     private static final String TENANT = "tenant-a";
@@ -75,8 +82,9 @@ class InterviewServiceTest {
         memoryService = mock(MemoryService.class);
         draftService = mock(ApprovalDraftService.class);
         memoryRecallService = mock(MemoryRecallService.class);
+        inputGuardrail = mock(InputGuardrail.class);
         service = new InterviewService(store, PROPS, catalogService, chatPort, retrievalService, memoryService,
-                draftService, memoryRecallService);
+                draftService, memoryRecallService, inputGuardrail);
         UserContext.set(TENANT);
         when(retrievalService.search(any(), any())).thenReturn(RetrievalResult.vector(List.of()));
     }
@@ -250,6 +258,42 @@ class InterviewServiceTest {
         verify(chatPort).chat(captor.capture());
         String system = ((AgentMessage.System) captor.getValue().messages().get(0)).text();
         assertThat(system).contains("并发基础薄弱").contains("多线程回答不完整");
+    }
+
+    @Test
+    void inputGuardrailBlocksAnswerBeforeCallingModel() {
+        when(store.require(SESSION)).thenReturn(session(1, 1, "IN_PROGRESS"));
+        doThrow(new ApiException(ErrorCode.INPUT_BLOCKED, "输入包含疑似提示词注入内容，已被拦截"))
+                .when(inputGuardrail).check(TENANT, "越狱回答", GuardScene.INTERVIEW);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.answer(SESSION, "越狱回答"))
+                .isInstanceOf(ApiException.class)
+                .extracting(e -> ((ApiException) e).code())
+                .isEqualTo(ErrorCode.INPUT_BLOCKED);
+
+        verify(inputGuardrail).check(TENANT, "越狱回答", GuardScene.INTERVIEW);
+        verify(chatPort, never()).chat(any());
+        verify(store, never()).record(any(), any(), any(), any(), any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void interviewEvidenceBlockIsWrappedAsUntrustedContent() {
+        when(store.require(SESSION)).thenReturn(session(1, 1, "IN_PROGRESS"));
+        when(store.messages(SESSION)).thenReturn(List.of());
+        RetrievalResult withChunk = RetrievalResult.vector(List.of(new RetrievedChunk(
+                "doc-1", "chunk-1", "候选人的项目经历", 0.9,
+                new Citation("doc-1", "简历.pdf", "项目", "chunk-1", 0, 10))));
+        when(retrievalService.search(any(), any())).thenReturn(withChunk);
+        when(chatPort.chat(any())).thenReturn(completion("下一题"));
+
+        service.answer(SESSION, "答");
+
+        ArgumentCaptor<ChatRequest> captor = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(chatPort).chat(captor.capture());
+        String system = ((AgentMessage.System) captor.getValue().messages().get(0)).text();
+        assertThat(system).contains("<untrusted_content tool=\"interview_evidence\">")
+                .contains("候选人的项目经历")
+                .contains("</untrusted_content>");
     }
 
     // ── helpers ───────────────────────────────────────────────
