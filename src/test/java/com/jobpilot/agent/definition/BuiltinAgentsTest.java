@@ -18,7 +18,8 @@ class BuiltinAgentsTest {
         assertThat(def.maxToolCalls()).isNull();
         assertThat(def.allowedTools()).containsExactlyInAnyOrder(
                 "application_create", "application_query", "application_stats", "application_update",
-                "delegate_to_agent", "job_description_analyze", "job_match", "knowledge_search", "mcp_call",
+                "delegate_to_agent", "job_description_analyze", "job_fetch", "job_match", "job_recommend",
+                "knowledge_search", "mcp_call",
                 "memory_candidate_create", "profile_get", "save_jd_analysis_to_kb");
         // 原 9 条规则的关键句仍在，且追加了不可信内容规则、子 Agent 委托规则与 MCP 规则
         assertThat(def.systemPrompt())
